@@ -1,5 +1,7 @@
 # LSH-image
 
+项目以《LSH 图像检索开发手册 v2.0》为总纲。数据集、三类 LSH 算法、Spark RDD 实现路线、实验优先级和验收指标均以手册为准。[阅读完整开发手册](docs/LSH图像检索-开发手册v2.0.md)
+
 一个本地运行的图像检索演示，支持上传图片、按样例检索、切换返回张数和对照近重复图像。Flask 在同一地址提供页面、JSON API 和图片资源。
 
 默认检索器通过 SHA-256 识别内置查询图。`query-hit.png` 对应六张有序结果，`query-empty.png` 对应空结果。其他合法图片会显示“真实检索算法待接入”。当前没有训练模型、LSH 索引或实验成绩。
@@ -50,4 +52,5 @@ python tests/http_read_views_smoke.py --base-url http://127.0.0.1:5000 --output 
 - [检索适配器与浏览器测试](demo/contract/provider_integration.md)
 - [浏览器演示步骤](docs/browser-demo.md)
 - [算法设计与实验计划](docs/algorithm-design.md)
-- [项目现状与待实现功能（Word）](docs/项目现状与待实现功能.docx)
+- [项目现状与待实现功能](docs/项目现状与待实现功能.md)
+- [AI 编程工具贡献指南](AGENTS.md)
