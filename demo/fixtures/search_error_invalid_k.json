@@ -1,0 +1,7 @@
+{
+  "request_id": "example-invalid_k",
+  "error": {
+    "code": "invalid_k",
+    "message": "返回张数 k 必须是正整数。"
+  }
+}

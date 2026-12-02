@@ -1,0 +1,7 @@
+{
+  "request_id": "example-unknown_image_id",
+  "error": {
+    "code": "unknown_image_id",
+    "message": "没有找到该本地样例，请重新选择。"
+  }
+}

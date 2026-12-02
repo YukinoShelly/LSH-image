@@ -1,0 +1,6 @@
+{
+  "request_id": "example-search-empty",
+  "status": "ready",
+  "source": "fixture",
+  "results": []
+}

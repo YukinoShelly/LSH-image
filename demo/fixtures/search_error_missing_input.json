@@ -1,0 +1,7 @@
+{
+  "request_id": "example-missing_input",
+  "error": {
+    "code": "missing_input",
+    "message": "请选择一张图片或本地样例。"
+  }
+}

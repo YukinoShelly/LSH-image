@@ -1,0 +1,7 @@
+{
+  "request_id": "example-image_too_many_pixels",
+  "error": {
+    "code": "image_too_many_pixels",
+    "message": "图片不能超过 2000 万像素。"
+  }
+}

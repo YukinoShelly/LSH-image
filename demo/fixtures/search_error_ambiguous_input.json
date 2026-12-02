@@ -1,0 +1,7 @@
+{
+  "request_id": "example-ambiguous_input",
+  "error": {
+    "code": "ambiguous_input",
+    "message": "image 和 image_id 只能提交其中一个。"
+  }
+}

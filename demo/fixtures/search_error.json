@@ -1,0 +1,7 @@
+{
+  "request_id": "example-invalid_image",
+  "error": {
+    "code": "invalid_image",
+    "message": "图片已损坏或不是有效图片。"
+  }
+}

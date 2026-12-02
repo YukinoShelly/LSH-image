@@ -1,0 +1,1 @@
+"""Local image retrieval demo."""

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LSH 图像检索与近重复检测演示</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <!-- 首屏窄工具栏（Same Energy 方向：把视觉重心留给图像） -->
+  <header class="topbar" role="banner">
+    <div class="topbar__brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-title">LSH Visual Search</span>
+    </div>
+
+    <nav class="topbar__nav" aria-label="主视图切换">
+      <button type="button" class="nav-tab is-active" data-view-tab="search" aria-selected="true">
+        以图搜图
+      </button>
+      <button type="button" class="nav-tab" data-view-tab="duplicates" aria-selected="false">
+        近重复对照
+      </button>
+      <button type="button" class="nav-tab" data-view-tab="experiments" aria-selected="false">
+        实验记录
+      </button>
+    </nav>
+
+    <div id="searchToolbarActions" class="topbar__actions">
+      <label id="toolbarDropzone" class="upload-pill" for="fileInput" title="拖拽图片到此处，或点击选择本地文件">
+        <span class="upload-pill__icon" aria-hidden="true">＋</span>
+        <span class="upload-pill__text">拖入或选择图片</span>
+        <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+      </label>
+
+      <button type="button" id="btnTryHitExample" class="action-btn action-btn--primary" data-try-example hidden>
+        一键试搜样例
+      </button>
+    </div>
+
+    <div class="topbar__source" aria-live="polite">
+      <span class="source-label">数据来源：</span>
+      <span id="globalSourceBadge" class="badge badge--neutral">待检索</span>
+    </div>
+  </header>
+
+  <main class="workspace" id="mainWorkspace">
+    <!-- 视图 1：以图搜图（桌面左查询原图固定 + 右侧按序密排结果；窄屏查询图置顶） -->
+    <section id="viewSearch" class="view-panel is-active" aria-labelledby="searchHeading">
+      <h1 id="searchHeading" class="sr-only">以图搜图工作区</h1>
+
+      <div class="search-layout">
+        <!-- 左侧 / 窄屏顶部：查询原图面板 -->
+        <aside id="queryDropPanel" class="query-panel" aria-label="当前查询图片">
+          <div class="query-panel__header">
+            <span class="query-panel__eyebrow">查询原图 · Query</span>
+            <span id="queryOriginTag" class="mini-tag">尚未选图</span>
+          </div>
+
+          <div class="query-frame" id="queryImageWrapper">
+            <img
+              id="queryPreviewImg"
+              class="query-frame__img"
+              alt="当前查询图预览"
+              hidden
+            />
+            <p class="query-frame__placeholder">将图片拖到这里</p>
+            <div class="query-frame__drop-hint" aria-hidden="true">
+              释放鼠标以使用该图片检索
+            </div>
+          </div>
+
+          <dl class="query-meta">
+            <div class="query-meta__row">
+              <dt>查询标识</dt>
+              <dd id="queryIdText">—</dd>
+            </div>
+            <div class="query-meta__row">
+              <dt>图像标题</dt>
+              <dd id="queryTitleText">—</dd>
+            </div>
+            <div class="query-meta__row">
+              <dt>请求编号</dt>
+              <dd id="requestIdText">—</dd>
+            </div>
+            <div class="query-meta__row">
+              <dt>响应状态</dt>
+              <dd id="responseStatusText">等待查询</dd>
+            </div>
+          </dl>
+
+          <div class="query-examples">
+            <div class="query-examples__title">服务端样例</div>
+            <p id="examplesStatus" class="examples-status" role="status">正在读取样例…</p>
+            <button type="button" id="btnRetryExamples" class="action-btn action-btn--ghost" hidden>重试读取样例</button>
+            <div id="examplesList" class="examples-strip" role="list"></div>
+          </div>
+
+          <div class="query-panel__footer">
+            <button type="button" id="btnReselectFile" class="action-btn action-btn--block">
+              更换本地图片…
+            </button>
+          </div>
+        </aside>
+
+        <!-- 右侧 / 窄屏下方：结果流与状态呈现 -->
+        <section class="results-stage" aria-label="检索结果区域">
+          <div class="results-toolbar">
+            <div class="results-toolbar__summary">
+              <span id="resultsSummaryText" class="results-summary-primary">
+                上传图片或选择样例以开始检索
+              </span>
+              <span id="resultsSubtleNote" class="results-summary-secondary"></span>
+            </div>
+
+            <div class="k-selector" role="group" aria-label="返回结果数量 k">
+              <span class="k-selector__label">返回张数 k</span>
+              <button type="button" class="k-btn" data-k="1">1</button>
+              <button type="button" class="k-btn" data-k="5">5</button>
+              <button type="button" class="k-btn is-active" data-k="10">10</button>
+            </div>
+          </div>
+
+          <!-- 状态 A：加载骨架 -->
+          <div id="stateLoading" class="state-box state-box--loading" hidden aria-live="polite">
+            <div class="state-banner">
+              <span class="spinner" aria-hidden="true"></span>
+              <div>
+                <strong>正在向检索服务请求候选结果…</strong>
+                <p>保留当前查询原图，待响应返回后按服务端排序渲染。</p>
+              </div>
+            </div>
+            <div class="skeleton-grid" aria-hidden="true">
+              <div class="skeleton-card skeleton-card--16x10"></div>
+              <div class="skeleton-card skeleton-card--4x5"></div>
+              <div class="skeleton-card skeleton-card--1x1"></div>
+              <div class="skeleton-card skeleton-card--2x3"></div>
+              <div class="skeleton-card skeleton-card--16x9"></div>
+              <div class="skeleton-card skeleton-card--4x3"></div>
+            </div>
+          </div>
+
+          <!-- 状态 B：错误与重试（明确区分失败与零匹配） -->
+          <div id="stateError" class="state-box state-box--error" hidden role="alert">
+            <div class="state-card state-card--error">
+              <div class="state-card__badge-row">
+                <span class="badge badge--danger" id="errorHttpBadge"></span>
+                <span class="mono-tag" id="errorCodeTag"></span>
+              </div>
+              <h2 class="state-card__title">检索请求失败，请重试</h2>
+              <p id="errorMessageText" class="state-card__desc"></p>
+              <p class="state-card__meta">
+                请求追踪号：<code id="errorRequestIdText">--</code>
+              </p>
+              <div class="state-card__actions">
+                <button type="button" id="btnRetrySearch" class="action-btn action-btn--primary">
+                  按原查询重试
+                </button>
+                <button type="button" id="btnErrorPickFile" class="action-btn action-btn--ghost">
+                  重新选择图片
+                </button>
+                <button type="button" id="btnErrorTryFixture" class="action-btn action-btn--ghost" data-try-example hidden>
+                  试用服务端样例
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 状态 C：服务端已完成查询，结果为空 -->
+          <div id="stateEmpty" class="state-box" hidden>
+            <div class="state-card">
+              <div class="state-card__badge-row">
+                <span class="badge badge--neutral">已查询 · 零匹配</span>
+              </div>
+              <h2 class="state-card__title">这张图片没有匹配结果</h2>
+              <div class="state-card__actions">
+                <button type="button" id="btnEmptyTryHit" class="action-btn action-btn--primary" data-try-example="other" hidden>
+                  试用其他样例
+                </button>
+                <button type="button" id="btnEmptyPickFile" class="action-btn action-btn--ghost">
+                  选择本地图片
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 状态 D：上传非样例图（status=algorithm_pending, source=none, results=[]） -->
+          <div id="statePending" class="state-box" hidden>
+            <div class="state-card state-card--pending">
+              <div class="state-card__badge-row">
+                <span class="badge badge--warning">status=algorithm_pending · source=none</span>
+              </div>
+              <h2 class="state-card__title">上传成功，真实检索算法待接入</h2>
+              <p class="state-card__desc">
+                可以查看上传的图片，或试用服务端样例。
+              </p>
+              <div class="state-card__actions">
+                <button type="button" id="btnPendingTryHit" class="action-btn action-btn--primary" data-try-example hidden>
+                  试用服务端样例
+                </button>
+                <button type="button" id="btnPendingPickAnother" class="action-btn action-btn--ghost">
+                  更换另一张本地图
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 状态 E：命中结果密排画廊（左到右、上到下，保留原始长宽比） -->
+          <div id="resultsGallery" class="gallery-grid" role="list" hidden></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 视图 2：近重复检测同位切换对照（GET /api/duplicates，字段对齐 left / right） -->
+    <section id="viewDuplicates" class="view-panel" hidden aria-labelledby="dupHeading">
+      <div class="subview-header">
+        <div>
+          <h1 id="dupHeading" class="subview-title">近重复图像对照视图</h1>
+          <p class="subview-subtitle">
+            在同一画框切换原图和变体，比较裁剪与调色差异。
+          </p>
+        </div>
+        <span id="dupSourceBadge" class="badge badge--source" hidden></span>
+      </div>
+
+      <div id="dupLoadingBox" class="state-box" role="status" hidden>
+        <div class="state-banner">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>正在读取近重复图像对…</span>
+        </div>
+      </div>
+
+      <div id="dupErrorBox" class="state-box" hidden role="alert">
+        <div class="state-card state-card--error">
+          <h2 class="state-card__title">近重复接口读取失败</h2>
+          <p id="dupErrorText" class="state-card__desc"></p>
+          <div class="state-card__actions">
+            <button type="button" id="btnRetryDuplicates" class="action-btn action-btn--primary">重试读取</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="dupEmptyBox" class="state-box" hidden>
+        <div class="state-card">
+          <h2 class="state-card__title">暂无近重复图对</h2>
+        </div>
+      </div>
+
+      <div id="dupContentLayout" class="dup-layout" hidden>
+        <aside class="dup-sidebar" aria-label="候选图像对列表">
+          <div class="dup-sidebar__title">图对列表</div>
+          <div id="dupPairsList" class="dup-pair-list" role="group" aria-label="选择近重复图对"></div>
+        </aside>
+
+        <section class="dup-stage" aria-label="同位置切换检验台">
+          <div class="dup-controls">
+            <div class="segmented-switch" role="group" aria-label="选择原图或变体">
+              <button type="button" id="btnShowLeft" class="seg-btn is-active" data-dup-side="left" aria-pressed="true" aria-controls="dupViewport">
+                原图
+              </button>
+              <button type="button" id="btnShowRight" class="seg-btn" data-dup-side="right" aria-pressed="false" aria-controls="dupViewport">
+                变体
+              </button>
+            </div>
+
+            <button type="button" id="btnFlipInPlace" class="action-btn action-btn--primary">
+              切换对照图
+            </button>
+          </div>
+
+          <button type="button" class="dup-viewport" id="dupViewport" aria-label="切换原图和变体" title="点击画框或按空格键切换">
+            <img id="dupActiveImg" class="dup-viewport__img" alt="近重复对照图" />
+            <span class="dup-viewport__overlay" aria-live="polite" aria-atomic="true">
+              <span id="dupActiveRoleBadge" class="badge badge--dark"></span>
+              <span id="dupActiveIdBadge" class="mono-tag mono-tag--dark"></span>
+            </span>
+          </button>
+
+          <dl class="dup-meta-grid">
+            <div class="dup-meta-card">
+              <dt>图对标识 / 标签</dt>
+              <dd id="dupPairLabel"></dd>
+            </div>
+            <div class="dup-meta-card">
+              <dt>原图 ↔ 变体</dt>
+              <dd id="dupPairIds"></dd>
+            </div>
+            <div class="dup-meta-card">
+              <dt>变体类型</dt>
+              <dd id="dupVariantType"></dd>
+            </div>
+            <div class="dup-meta-card">
+              <dt>汉明距离 / 阈值</dt>
+              <dd id="dupDistanceMeta"></dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </section>
+
+    <!-- 视图 3：实验运行记录（GET /api/experiments） -->
+    <section id="viewExperiments" class="view-panel" hidden aria-labelledby="expHeading">
+      <div class="subview-header">
+        <div>
+          <h1 id="expHeading" class="subview-title">离线评测与实验记录</h1>
+        </div>
+        <span id="expSourceBadge" class="badge badge--neutral" hidden></span>
+      </div>
+
+      <div id="expLoadingBox" class="state-box" role="status" hidden>
+        <div class="state-banner">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>正在查询实验记录…</span>
+        </div>
+      </div>
+
+      <div id="expErrorBox" class="state-box" hidden role="alert">
+        <div class="state-card state-card--error">
+          <h2 class="state-card__title">实验记录读取失败</h2>
+          <p id="expErrorText" class="state-card__desc"></p>
+          <div class="state-card__actions">
+            <button type="button" id="btnRetryExperiments" class="action-btn action-btn--primary">重试读取</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="expEmptyBox" class="state-box" hidden>
+        <div class="state-card state-card--clean">
+          <h2 class="state-card__title">尚无实验记录</h2>
+        </div>
+      </div>
+
+      <div id="expRunsTableWrap" class="runs-table-wrap" hidden>
+        <table class="runs-table">
+          <thead>
+            <tr>
+              <th>运行 ID</th>
+              <th>实验名称</th>
+              <th>规模档位</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody id="expRunsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- 完整大图查看弹窗（点选任意检索结果打开，保留原始比例） -->
+  <div id="lightboxModal" class="lightbox" hidden role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <div class="lightbox__backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox__dialog">
+      <header class="lightbox__header">
+        <div class="lightbox__title-group">
+          <span id="lightboxRankBadge" class="badge badge--dark"></span>
+          <h2 id="lightboxTitle" class="lightbox__title"></h2>
+          <span id="lightboxSourceBadge" class="badge badge--source"></span>
+          <span id="lightboxScoreBadge" class="mono-tag" hidden></span>
+        </div>
+        <div class="lightbox__nav">
+          <button type="button" id="btnLightboxPrev" class="icon-btn" aria-label="上一张结果">←</button>
+          <button type="button" id="btnLightboxNext" class="icon-btn" aria-label="下一张结果">→</button>
+          <button type="button" id="btnLightboxClose" class="icon-btn" aria-label="关闭大图预览">✕</button>
+        </div>
+      </header>
+      <div class="lightbox__body">
+        <img id="lightboxImg" class="lightbox__img" alt="检索结果完整大图" />
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/api_client.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

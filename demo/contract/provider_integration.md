@@ -1,0 +1,43 @@
+# 接入检索提供者与替换演示样例
+
+`create_app(provider=..., catalog=...)` 将检索算法和资源目录分开。默认使用 `FixtureSearchProvider` 和仓库内的 `ImageCatalog`。接入真实检索时，在应用入口创建提供者并传给工厂。HTTP 请求、响应和页面无需修改。
+
+`provider.search(query, k)` 接收已完整解码、按 EXIF 方向转正的 `QueryImage` 和正整数 `k`。`query.pixels` 是 RGB 像素，`query.raw_bytes` 和 `query.sha256` 保留上传原文件信息。选择样例 ID 与直接上传都在进入提供者前转换成 `QueryImage`。`k` 默认 10。
+
+提供者返回 `SearchOutcome`。`results` 是按最终顺序排列的 `RankedHit` 元组，最多 `k` 项。`rank` 从 1 连续编号，图片 URL 必须可访问，未计算的 `cosine_score` 保持 `None`，序列化为 JSON `null`。真正运行检索且无匹配时，以 `status="ready"` 返回空结果。真实 LSH 提供者使用 `source="lsh"`，演示数据使用 `source="fixture"`。算法待接入时返回 `status="algorithm_pending"`、`source="none"` 和空结果。框架生成 `request_id`，提供者无需构造它。完整的字段约定见 [API 契约](api_contract.md)。
+
+测试提供者将同一次样例查询得到的结果反序并重新编号，用来检查客户端是否采用服务器顺序。在仓库根目录、安装了 `requirements.txt` 的虚拟环境中打开两个终端，分别启动默认服务和测试服务。
+
+```bash
+python -m demo.app --host 127.0.0.1 --port 5000
+```
+
+```bash
+python tests/serve_test_provider.py --host 127.0.0.1 --port 5001
+```
+
+分别打开两个服务的 `/`，点击“一键试搜”并选择 5 张。两次查询均返回 `status=ready`、`source=fixture`、连续名次和 `null` 分数。[默认服务](http://127.0.0.1:5000/) · [测试服务](http://127.0.0.1:5001/)
+
+| 提供者 | `query-hit`、`k=5` 的结果 ID |
+| --- | --- |
+| 默认样例 | `ref-02, ref-05, ref-08, ref-03, ref-09` |
+| 反序测试样例 | `ref-09, ref-03, ref-08, ref-05, ref-02` |
+
+浏览器自动复验需要 Node.js、Playwright 和 Chromium。将 Playwright 安装到与项目依赖分开的临时目录，或用本机已有的安装。使用本机 Chrome 时设置 `BROWSER_EXECUTABLE`。也可以先执行 `test-output/browser-deps/node_modules/.bin/playwright install chromium`，复验时省略 `BROWSER_EXECUTABLE`。
+
+```bash
+mkdir -p test-output
+npm install --prefix "$PWD/test-output/browser-deps" playwright@1.62.1
+NODE_PATH="$PWD/test-output/browser-deps/node_modules" BROWSER_EXECUTABLE=/usr/bin/google-chrome \
+  node tests/browser_provider_smoke.cjs --default-url http://127.0.0.1:5000 \
+  --alternate-url http://127.0.0.1:5001 --output-dir "$PWD/test-output"
+```
+
+脚本记录浏览器实际发出的 POST、返回的 JSON、页面显示顺序和两张截图。只实现 `search()` 的提供者即可替换，样例列表、媒体、去重和实验仍从独立目录读取。[测试提供者](../../tests/serve_test_provider.py) · [浏览器复验脚本](../../tests/browser_provider_smoke.cjs)
+
+## 去重与实验视图
+
+- `GET /api/duplicates` 读取目录里的 `duplicate_pair`。默认图对是 `ref-02` 和其裁剪调色变体 `ref-05`，`source` 为 `fixture`，两张图片通过返回的 `/media/` URL 访问。`hamming_distance` 和 `threshold` 的 `null` 表示尚未计算。
+- `GET /api/experiments` 返回 `{"source":"none","runs":[]}`，表示当前服务尚无实验记录。日后接入真实记录时，替换目录的数据来源并保留响应结构。
+
+需要演示不同图对时，复制 `demo/media` 到独立目录，替换 `manifest.json` 的 `duplicate_pair`。两侧 `image_id` 须已登记，且 `variant_type` 应反映实际变体。新图片也要登记文件名、宽高和 SHA‑256。用 `create_app(catalog=ImageCatalog(media_dir="/absolute/path/to/copied-media"))` 重启服务后，去重响应与媒体路由会一起读取新目录。`demo/fixtures/duplicates.json` 和 `experiments.json` 是默认契约的复验样例，客户端应请求实际服务读取数据。

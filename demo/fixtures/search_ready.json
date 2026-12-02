@@ -1,0 +1,43 @@
+{
+  "request_id": "example-search-ready",
+  "status": "ready",
+  "source": "fixture",
+  "results": [
+    {
+      "rank": 1,
+      "image_id": "ref-02",
+      "thumbnail_url": "/media/ref-02.png",
+      "cosine_score": null
+    },
+    {
+      "rank": 2,
+      "image_id": "ref-05",
+      "thumbnail_url": "/media/ref-05.png",
+      "cosine_score": null
+    },
+    {
+      "rank": 3,
+      "image_id": "ref-08",
+      "thumbnail_url": "/media/ref-08.png",
+      "cosine_score": null
+    },
+    {
+      "rank": 4,
+      "image_id": "ref-03",
+      "thumbnail_url": "/media/ref-03.png",
+      "cosine_score": null
+    },
+    {
+      "rank": 5,
+      "image_id": "ref-09",
+      "thumbnail_url": "/media/ref-09.png",
+      "cosine_score": null
+    },
+    {
+      "rank": 6,
+      "image_id": "ref-01",
+      "thumbnail_url": "/media/ref-01.png",
+      "cosine_score": null
+    }
+  ]
+}

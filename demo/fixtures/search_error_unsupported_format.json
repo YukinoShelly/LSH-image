@@ -1,0 +1,7 @@
+{
+  "request_id": "example-unsupported_image_format",
+  "error": {
+    "code": "unsupported_image_format",
+    "message": "请使用 PNG、JPEG 或 WebP 图片。"
+  }
+}

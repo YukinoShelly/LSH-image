@@ -1,0 +1,7 @@
+{
+  "request_id": "example-image_too_large",
+  "error": {
+    "code": "image_too_large",
+    "message": "图片文件不能超过 10 MiB。"
+  }
+}

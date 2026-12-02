@@ -1,0 +1,108 @@
+{
+  "images": [
+    {
+      "image_id": "query-hit",
+      "title": "暖色山湖查询样例",
+      "filename": "query-hit.png",
+      "thumbnail_url": "/media/query-hit.png",
+      "width": 720,
+      "height": 480,
+      "sha256": "34f4813d78a2b87980fcfb85eb21946a49a53dc577d98606fcbda967c6e64f3b",
+      "role": "queries"
+    },
+    {
+      "image_id": "query-empty",
+      "title": "雪原空结果查询样例",
+      "filename": "query-empty.png",
+      "thumbnail_url": "/media/query-empty.png",
+      "width": 600,
+      "height": 600,
+      "sha256": "12e51c07ba17d1380a7948cdf65fd9f11b1765f2f0230d6243812d1cd7304334",
+      "role": "queries"
+    },
+    {
+      "image_id": "ref-02",
+      "title": "蓝色山湖原图",
+      "filename": "ref-02.png",
+      "thumbnail_url": "/media/ref-02.png",
+      "width": 960,
+      "height": 600,
+      "sha256": "894d203649ad514182bd01452bfcc7bc03a3268a60e77fd40155a20ac41ad543",
+      "role": "results"
+    },
+    {
+      "image_id": "ref-05",
+      "title": "蓝色山湖裁剪调色变体",
+      "filename": "ref-05.png",
+      "thumbnail_url": "/media/ref-05.png",
+      "width": 420,
+      "height": 520,
+      "sha256": "7703553d36d94c1687a079f1674a54b1b3dcad785a8c78268f590d7a542b770c",
+      "role": "results"
+    },
+    {
+      "image_id": "ref-08",
+      "title": "海岸灯塔",
+      "filename": "ref-08.png",
+      "thumbnail_url": "/media/ref-08.png",
+      "width": 640,
+      "height": 640,
+      "sha256": "b359eabfa6a8c62635f51c09be3bafabf371a90f3e05a68323379b173aaff3ef",
+      "role": "results"
+    },
+    {
+      "image_id": "ref-03",
+      "title": "林间小径",
+      "filename": "ref-03.png",
+      "thumbnail_url": "/media/ref-03.png",
+      "width": 512,
+      "height": 768,
+      "sha256": "935ffec510dd415580f7109b522effdab09e368ed13826a1cec6a9094c746bad",
+      "role": "results"
+    },
+    {
+      "image_id": "ref-09",
+      "title": "沙丘落日",
+      "filename": "ref-09.png",
+      "thumbnail_url": "/media/ref-09.png",
+      "width": 1000,
+      "height": 560,
+      "sha256": "84197005f92c6cef9317711ab395bacbfce3f7ad845d36dd1a15ffdb67289676",
+      "role": "results"
+    },
+    {
+      "image_id": "ref-01",
+      "title": "草地山谷",
+      "filename": "ref-01.png",
+      "thumbnail_url": "/media/ref-01.png",
+      "width": 640,
+      "height": 480,
+      "sha256": "def3a09070f9021bf320689439009c6e2b883ca10737c8ab4f2611eec4a9c30e",
+      "role": "results"
+    }
+  ],
+  "queries": {
+    "hit": "query-hit",
+    "empty": "query-empty"
+  },
+  "ordered_result_ids": [
+    "ref-02",
+    "ref-05",
+    "ref-08",
+    "ref-03",
+    "ref-09",
+    "ref-01"
+  ],
+  "duplicate_pair": {
+    "left_id": "ref-02",
+    "right_id": "ref-05",
+    "variant_type": "crop_and_color",
+    "crop_box": [
+      240,
+      50,
+      660,
+      570
+    ],
+    "color_factor": 1.2
+  }
+}

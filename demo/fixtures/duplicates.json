@@ -1,0 +1,22 @@
+{
+  "source": "fixture",
+  "pairs": [
+    {
+      "pair_id": "demo-pair-01",
+      "label": "演示图对",
+      "left": {
+        "image_id": "ref-02",
+        "title": "蓝色山湖原图",
+        "thumbnail_url": "/media/ref-02.png"
+      },
+      "right": {
+        "image_id": "ref-05",
+        "title": "蓝色山湖裁剪调色变体",
+        "thumbnail_url": "/media/ref-05.png"
+      },
+      "variant_type": "crop_and_color",
+      "hamming_distance": null,
+      "threshold": null
+    }
+  ]
+}

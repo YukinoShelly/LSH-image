@@ -1,0 +1,15 @@
+{
+  "source": "fixture",
+  "examples": [
+    {
+      "image_id": "query-hit",
+      "title": "暖色山湖查询样例",
+      "thumbnail_url": "/media/query-hit.png"
+    },
+    {
+      "image_id": "query-empty",
+      "title": "雪原空结果查询样例",
+      "thumbnail_url": "/media/query-empty.png"
+    }
+  ]
+}
