@@ -9,6 +9,14 @@ the distributed pipeline belong to other packages.
 """
 
 from .minhash import PRIME, MinHash, counts, multiset_elements
+from .mih import (
+    bit_sampling_collision,
+    bucket_keys,
+    hamming_distance,
+    join_code,
+    max_exact_distance,
+    split_code,
+)
 from .simhash import SimHash, projection_matrix
 from .params import (
     HANDBOOK_BANDS_GRID,
@@ -26,6 +34,12 @@ __all__ = [
     "MinHash",
     "counts",
     "multiset_elements",
+    "bit_sampling_collision",
+    "bucket_keys",
+    "hamming_distance",
+    "join_code",
+    "max_exact_distance",
+    "split_code",
     "SimHash",
     "projection_matrix",
     "HANDBOOK_BANDS_GRID",

@@ -1,0 +1,28 @@
+# 统一换行符：仓库内文件在索引中一律使用 LF。
+# 本机 core.autocrlf=true 时 git 会把工作区改成 CRLF 并产生全文件 diff，
+# 这里用 eol=lf 覆盖该行为，保证 Windows / WSL / Linux 混用不产生噪音。
+* text=auto eol=lf
+
+*.py      text eol=lf
+*.sh      text eol=lf
+*.bash    text eol=lf
+*.md      text eol=lf
+*.json    text eol=lf
+*.cjs     text eol=lf
+*.txt     text eol=lf
+*.yaml    text eol=lf
+*.yml     text eol=lf
+*.csv     text eol=lf
+*.toml    text eol=lf
+
+# 二进制资源：禁止任何转换
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.webp    binary
+*.gif     binary
+*.pdf     binary
+*.docx    binary
+*.npy     binary
+*.npz     binary
+*.parquet binary
