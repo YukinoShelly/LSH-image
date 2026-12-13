@@ -10,4 +10,8 @@ node_modules/
 kaggle.json
 .kaggle/
 data/
-results/
+
+# 结果：CSV 入库（手册第 10 节要求提交 CSV），大二进制与日志不入库
+results/**/*.npy
+results/**/*.npz
+results/**/*.log
