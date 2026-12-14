@@ -1,0 +1,2 @@
+algo,tier,bands,rows,images,pairs,buckets,p50,p90,p99,max,mean,exact
+mih,S,8,8,32098,256784,1920,116.0,239.0,403.34,920,133.74,true
