@@ -224,10 +224,19 @@ def load_params_grid(results_root: Path, tier: str) -> dict:
 
 
 def write_metrics(path, rows) -> Path:
-    """Merge rows into ``metrics_e03_<tier>.csv`` keyed by ``(tier, algo, b, r, m)``."""
+    """Merge rows into ``metrics_e03_<tier>.csv`` keyed by ``(tier, algo, b, r, m)``.
+
+    The key is normalised to strings on purpose: rows read back from the CSV hold
+    ``"128"`` while freshly computed rows hold ``128``, and comparing the two
+    directly would silently keep both copies of the same configuration.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    key = lambda row: (row["tier"], row["algo"], row["b"], row["r"], row["m"])
+
+    def key(row) -> tuple[str, str, str, str, str]:
+        return (str(row["tier"]).strip().upper(), str(row["algo"]).strip(),
+                str(int(row["b"])), str(int(row["r"])), str(int(row["m"])))
+
     kept: list[dict] = []
     if path.is_file():
         fresh = {key(row) for row in rows}
