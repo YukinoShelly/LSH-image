@@ -177,7 +177,7 @@ def fig_s_curve(results: Path, out: Path) -> list[Path]:
                 axis.scatter([float(row["cand_rate"]) for row in points],
                              [float(row["recall"]) for row in points],
                              marker="s", s=30, facecolors="none", edgecolors="#202080")
-                handles.append(Line2D([], [], marker="s", linestyle="", s=8,
+                handles.append(Line2D([], [], marker="s", linestyle="", markersize=6,
                                       markerfacecolor="none", markeredgecolor="#202080",
                                       label="measured (m=0)"))
             probes = [row for row in read_rows(measured) if int(row.get("m") or 0) > 0]
