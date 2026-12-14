@@ -560,10 +560,15 @@ def query_batch(
         lambda left, right: merge_top(left, right, k, ascending)
     ).sortByKey()
 
+    # One row per requested query -- including the ones whose candidate set is
+    # empty: ``cand_count = 0`` is information, and dropping the row would make the
+    # result shorter than the query set and skew every average over it.
+    collected = {int(qid): payload for qid, payload in ranked.collect()}
     rows = []
-    for qid, payload in ranked.collect():
+    for qid in sorted(int(value) for value in query_ids):
+        payload = collected.get(qid, (0, []))
         rows.append({
-            "qid": int(qid),
+            "qid": qid,
             "topk_ids": [pair[0] for pair in payload[1]],
             "topk_scores": [pair[1] for pair in payload[1]],
             "cand_count": int(payload[0]),
