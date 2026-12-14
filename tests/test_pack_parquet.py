@@ -150,10 +150,14 @@ class PackingContractTests(unittest.TestCase):
     def test_thumbnails_and_map_cover_every_row(self):
         thumbnails = list((self.data_root / "thumbnails").glob("*.jpg"))
         self.assertEqual(len(thumbnails), 11)
-        mapping = json.loads((self.results_root / "thumbnails_map.json").read_text(encoding="utf-8"))
+        map_path = self.data_root / "thumbnails_map.json"
+        self.assertTrue(map_path.is_file(), "缩略图映射应落在数据侧（docs/路径约定.md §6）")
+        self.assertFalse((self.results_root / "thumbnails_map.json").exists())
+        mapping = json.loads(map_path.read_text(encoding="utf-8"))
         self.assertEqual(len(mapping), 11)
         for value in mapping.values():
-            self.assertTrue((self.data_root / value).is_file(), value)
+            # values are relative to the data root, i.e. to the map's own directory
+            self.assertTrue((map_path.parent / value).is_file(), value)
 
     def test_packed_bytes_are_scaled_jpegs(self):
         table = self.read_all("holidays")

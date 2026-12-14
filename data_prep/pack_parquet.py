@@ -7,10 +7,14 @@ Deliverables, per handbook v3.0 C-2 and section 16.1:
                                         columns ``id, src, group, is_query, attack, bytes``
 ``<data>/tiers/S.txt``                  global id list of the tier, one per line
 ``<data>/thumbnails/<id>.jpg``          small previews for the demo
+``<data>/thumbnails_map.json``          ``str(id) -> relative thumbnail path``
 ``<results>/gt_holidays.json``          query id -> [positive ids]
 ``<results>/gt_copydays.json``          original id -> {variant id: attack type}
-``<results>/thumbnails_map.json``       ``str(id) -> relative thumbnail path``
 ======================  =======================================================
+
+The thumbnail map lives next to the thumbnails, not under ``results``: its values
+are relative to the data root, so ``<data>/thumbnails_map.json`` is the only
+location where ``Path(map_path).parent / value`` resolves (docs/路径约定.md §6).
 
 Preprocessing rules from 5.2: EXIF transpose, short side scaled down to 256
 (never up), JPEG re-encode, ``id = prefix * 10**7 + index`` so every image has one
@@ -388,7 +392,7 @@ def main(argv=None) -> int:
         copydays,
         id_lookup.get("copydays", {}),
     )
-    (args.results_root / "thumbnails_map.json").write_text(
+    (args.data_root / "thumbnails_map.json").write_text(
         json.dumps({str(key): value for key, value in sorted(thumbnail_map.items())},
                    ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -443,6 +447,7 @@ def main(argv=None) -> int:
     print(f"  真值: {gt_summary}")
     print(f"  档位: {manifest['tiers']}  缩略图: {len(thumbnail_map)} 张")
     print(f"  清单: {args.data_root / 'parquet' / 'manifest.json'}")
+    print(f"  缩略图映射: {args.data_root / 'thumbnails_map.json'}")
     return 0
 
 
