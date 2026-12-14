@@ -12,10 +12,11 @@ projection flip) shows up immediately.
 """
 
 import csv
+import heapq
 import sys
 import tempfile
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,7 @@ from pipeline.build_index import (
     summarise_sizes,
     write_bucket_stats,
 )
+from pipeline.query_batch import QUERY_FIELDS, query_batch, select_top
 
 try:
     import pyspark                                        # noqa: F401
@@ -140,6 +142,53 @@ def flatten(ids, key_rows):
     return {(int(key), int(image_id)) for image_id, keys in zip(ids, key_rows) for key in keys}
 
 
+def reference_candidates(matrix, ids, query_rows, params, probes):
+    """``qid -> candidate id set`` straight from the reference index and probes."""
+    from lsh.multiprobe import probe_keys
+    from lsh.simhash import make_hyperplanes, project
+
+    buckets = defaultdict(list)
+    for image_id, keys in zip(ids, reference_simhash(matrix, params)):
+        for key in keys:
+            buckets[int(key)].append(int(image_id))
+    hyperplanes = make_hyperplanes(matrix.shape[1], params.bands, params.rows, params.seed)
+    projections = project(matrix[query_rows].astype(np.float64), hyperplanes)
+    found = {}
+    for position, row in enumerate(query_rows):
+        keys = probe_keys(projections[position], params.bands, params.rows, probes)
+        candidates = set()
+        for key in keys:
+            candidates.update(buckets.get(int(key), ()))
+        found[int(ids[row])] = candidates
+    return found
+
+
+def reference_topk(matrix, ids, query_row, candidate_ids, k):
+    """Top-k by cosine, computed in float32 exactly like the broadcast rerank."""
+    database = matrix.astype(np.float32)
+    norms = np.linalg.norm(database, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    database = database / norms
+    query = matrix[query_row].astype(np.float32)
+    query = query / (np.linalg.norm(query) or 1.0)
+    positions = sorted(ids.index(int(image_id)) for image_id in candidate_ids)
+    scores = database[positions] @ query
+    entries = [(int(ids[position]), float(scores[index]))
+               for index, position in enumerate(positions)]
+    return heapq.nsmallest(k, entries, key=lambda entry: (-entry[1], entry[0]))
+
+
+def reference_hamming_topk(codes, ids, query_position, candidate_ids, k):
+    positions = sorted(ids.index(int(image_id)) for image_id in candidate_ids)
+    query = np.uint64(codes[query_position])
+    entries = [
+        (int(ids[position]),
+         float(np.bitwise_count(np.uint64(codes[position]) ^ query)))
+        for position in positions
+    ]
+    return heapq.nsmallest(k, entries, key=lambda entry: (entry[1], entry[0]))
+
+
 # ---------------------------------------------------------------------------
 # Tests that need no Spark context
 # ---------------------------------------------------------------------------
@@ -208,6 +257,30 @@ class SummariseSizesTest(unittest.TestCase):
             summarise_sizes(np.array([], dtype=np.int64))
 
 
+class SelectTopTest(unittest.TestCase):
+    """Ranking order is part of the contract: E3 compares mAP against brute force."""
+
+    def test_cosine_keeps_the_best_and_breaks_ties_by_id(self):
+        entries = [(5, 0.5), (9, 0.9), (3, 0.9), (1, 0.1)]
+        count, top = select_top(entries, 3, ascending=False)
+        self.assertEqual(count, 4)
+        self.assertEqual([image_id for image_id, _ in top], [3, 9, 5])
+
+    def test_hamming_keeps_the_smallest_distance(self):
+        entries = [(5, 12.0), (9, 4.0), (3, 4.0)]
+        count, top = select_top(entries, 2, ascending=True)
+        self.assertEqual(count, 3)
+        self.assertEqual([image_id for image_id, _ in top], [3, 9])
+
+    def test_k_larger_than_the_candidate_count_returns_everything(self):
+        count, top = select_top([(1, 0.2), (2, 0.3)], 100, ascending=False)
+        self.assertEqual(count, 2)
+        self.assertEqual([image_id for image_id, _ in top], [2, 1])
+
+    def test_empty_candidates_give_an_empty_ranking(self):
+        self.assertEqual(select_top([], 10, ascending=False), (0, []))
+
+
 class BucketStatsCsvTest(unittest.TestCase):
     def test_csv_replaces_the_same_algo_and_tier(self):
         base = {field: 0 for field in BUCKET_STATS_FIELDS}
@@ -249,6 +322,14 @@ class LocalIndexTest(unittest.TestCase):
 
         cls.config = test_config(cls.root)
         cls.context = create_context(cls.config, master=f"local[{PARTITIONS}]")
+
+        # B-4 fixtures: every third image is used as a query.
+        cls.query_rows = list(range(0, IMAGES, 3))
+        cls.query_ids = [cls.ids[row] for row in cls.query_rows]
+        cls.simhash_index = build_index(
+            cls.context, cls.config, "simhash", "S", params=SIMHASH,
+            features_path=cls.features_path, with_stats=False,
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -333,6 +414,128 @@ class LocalIndexTest(unittest.TestCase):
         frame = SparkSession.builder.getOrCreate().read.parquet(str(result.index_path))
         reloaded = {(int(row["band_key"]), int(row["id"])) for row in frame.collect()}
         self.assertEqual(reloaded, set(result.index.collect()))
+
+    # ---- B-4 queries -------------------------------------------------
+
+    def run_query(self, params, **kwargs):
+        return query_batch(self.context, self.config, params.algo, "S",
+                           params=params, query_ids=self.query_ids, **kwargs)
+
+    def test_simhash_query_matches_the_reference(self):
+        k = 5
+        result = self.run_query(SIMHASH, probe_count=0, topk=k, chunk=3,
+                                features_path=self.features_path,
+                                index_result=self.simhash_index)
+        self.assertEqual(result.queries, len(self.query_ids))
+        expected = reference_candidates(self.matrix, self.ids, self.query_rows, SIMHASH, 0)
+        by_qid = {row["qid"]: row for row in result.rows}
+        for row_index in self.query_rows:
+            qid = self.ids[row_index]
+            candidates = expected[qid]
+            self.assertEqual(by_qid[qid]["cand_count"], len(candidates))
+            wanted = reference_topk(self.matrix, self.ids, row_index, candidates, k)
+            self.assertEqual(by_qid[qid]["topk_ids"], [value for value, _ in wanted])
+            for got, want in zip(by_qid[qid]["topk_scores"], [score for _, score in wanted]):
+                self.assertAlmostEqual(got, want, places=5)
+
+    def test_more_probes_only_add_candidates(self):
+        plain = self.run_query(SIMHASH, probe_count=0, topk=5,
+                               features_path=self.features_path,
+                               index_result=self.simhash_index)
+        probed = self.run_query(SIMHASH, probe_count=2, topk=5,
+                                features_path=self.features_path,
+                                index_result=self.simhash_index)
+        self.assertEqual([row["qid"] for row in plain.rows],
+                         [row["qid"] for row in probed.rows])
+        for narrow, wide in zip(plain.rows, probed.rows):
+            self.assertGreaterEqual(wide["cand_count"], narrow["cand_count"])
+        self.assertGreater(sum(row["cand_count"] for row in probed.rows),
+                           sum(row["cand_count"] for row in plain.rows))
+
+    def test_both_rerank_modes_agree(self):
+        broadcast = self.run_query(SIMHASH, probe_count=1, topk=5, rerank="broadcast",
+                                   features_path=self.features_path,
+                                   index_result=self.simhash_index)
+        joined = self.run_query(SIMHASH, probe_count=1, topk=5, rerank="join",
+                                features_path=self.features_path,
+                                index_result=self.simhash_index)
+        self.assertEqual([row["cand_count"] for row in broadcast.rows],
+                         [row["cand_count"] for row in joined.rows])
+        for left, right in zip(broadcast.rows, joined.rows):
+            self.assertEqual(left["qid"], right["qid"])
+            self.assertEqual(set(left["topk_ids"][:5]), set(right["topk_ids"][:5]))
+
+    def test_minhash_query_matches_the_reference(self):
+        from lsh.banding import minhash_band_keys
+        from lsh.minhash import make_coefficients, minhash_signature, to_multiset_counts
+
+        k = 4
+        result = self.run_query(MINHASH, topk=k, features_path=self.features_path)
+        coefficients_a, coefficients_b = make_coefficients(MINHASH.hashes, MINHASH.seed)
+
+        def keys_of(vector):
+            multiplicities = to_multiset_counts(vector, quant=MINHASH.quant)
+            signature = minhash_signature(
+                multiplicities, coefficients_a, coefficients_b, quant=MINHASH.quant
+            )
+            return minhash_band_keys(signature, MINHASH.rows)
+
+        buckets = defaultdict(list)
+        for image_id, keys in zip(self.ids, reference_minhash(self.matrix, MINHASH)):
+            for key in keys:
+                buckets[int(key)].append(int(image_id))
+        by_qid = {row["qid"]: row for row in result.rows}
+        for row_index in self.query_rows:
+            qid = self.ids[row_index]
+            candidates = set()
+            for key in keys_of(self.matrix[row_index]):
+                candidates.update(buckets.get(int(key), ()))
+            self.assertEqual(by_qid[qid]["cand_count"], len(candidates))
+
+    def test_mih_query_orders_by_hamming(self):
+        from lsh.mih import mih_keys
+
+        k = 3
+        rows = list(range(0, IMAGES, 5))
+        qids = [self.phash_ids[row] for row in rows]
+        result = query_batch(self.context, self.config, "mih", "S", params=MIH,
+                             query_ids=qids, topk=k, phash_path=self.phash_path)
+        buckets = defaultdict(list)
+        for image_id, keys in zip(self.phash_ids, reference_mih(self.codes, MIH)):
+            for key in keys:
+                buckets[int(key)].append(int(image_id))
+        by_qid = {row["qid"]: row for row in result.rows}
+        for row_index in rows:
+            qid = self.phash_ids[row_index]
+            candidates = set()
+            for key in mih_keys(self.codes[row_index], segments=MIH.segments, bits=64):
+                candidates.update(buckets.get(int(key), ()))
+            self.assertEqual(by_qid[qid]["cand_count"], len(candidates))
+            wanted = reference_hamming_topk(self.codes, self.phash_ids, row_index, candidates, k)
+            self.assertEqual(by_qid[qid]["topk_ids"], [value for value, _ in wanted])
+
+    def test_query_parquet_round_trips(self):
+        from pyspark.sql import SparkSession
+
+        result = self.run_query(SIMHASH, probe_count=0, topk=5,
+                                features_path=self.features_path,
+                                index_result=self.simhash_index)
+        self.assertTrue(result.path.is_dir())
+        frame = SparkSession.builder.getOrCreate().read.parquet(str(result.path))
+        self.assertEqual(frame.columns, QUERY_FIELDS)
+        stored = {
+            int(row["qid"]): (list(row["topk_ids"]), int(row["cand_count"]))
+            for row in frame.collect()
+        }
+        for row in result.rows:
+            self.assertEqual(stored[row["qid"]], (row["topk_ids"], row["cand_count"]))
+
+    def test_partition_mismatch_is_rejected(self):
+        from pipeline.query_batch import candidate_pairs
+
+        keys = self.context.parallelize([(0, 1)])
+        with self.assertRaises(SystemExit):
+            candidate_pairs(self.simhash_index, keys, PARTITIONS + 3)
 
 
 if __name__ == "__main__":
