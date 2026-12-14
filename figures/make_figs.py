@@ -14,6 +14,7 @@ figure       source                                                 content
 ``fig_e1b``  ``results/*/e01_feature_selection.csv``              raw mAP table (any model)
 ``fig_white````results/*/e02_whitening.csv``                      whitening effect
 ``fig_s``    ``results/*/params_grid_*.csv``                      S-curve: R_hat vs C_hat
+``fig_s``    ``results/*/e02_measured_*.csv``                     加实测点（若已跑 E2 实测）
 ===========  =====================================================  ==========================
 """
 
@@ -27,6 +28,7 @@ import matplotlib
 
 matplotlib.use("Agg")               # headless: the VM has no display
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 
 
 def read_rows(path: Path) -> list[dict]:
@@ -130,8 +132,21 @@ def fig_white(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
+def _measured_for(results: Path, grid_path: Path) -> Path | None:
+    """Find the ``e02_measured_<tier>.csv`` that belongs to a ``params_grid_<tier>``."""
+    tier = grid_path.stem.rsplit("_", 1)[-1]
+    for candidate in gather(f"e02_measured_{tier}.csv", results):
+        return candidate
+    return None
+
+
 def fig_s_curve(results: Path, out: Path) -> list[Path]:
-    """S-curve: predicted recall against predicted candidate rate for every (b, r)."""
+    """S-curve: predicted recall against predicted candidate rate for every (b, r).
+
+    When ``experiments/e02_measured.py`` has run, the same configurations are
+    overlaid at their *measured* coordinates -- the visual form of the handbook's
+    "theoretical prediction error <= 10%" acceptance criterion.
+    """
     paths = gather("params_grid_*.csv", results)
     if not paths:
         print("  跳过 fig_s：没有 params_grid_*.csv")
@@ -148,15 +163,42 @@ def fig_s_curve(results: Path, out: Path) -> list[Path]:
                          marker="o" if feasible else "x")
             axis.annotate(f"({row['b']},{row['r']})", (rate, recall),
                           textcoords="offset points", xytext=(4, 3), fontsize=7)
+
+        handles = [
+            Line2D([], [], marker="o", linestyle="", color="#4f8f5f",
+                   label="theory, feasible"),
+            Line2D([], [], marker="x", linestyle="", color="#a06060",
+                   label="theory, infeasible"),
+        ]
+        measured = _measured_for(results, path)
+        if measured is not None:
+            points = [row for row in read_rows(measured) if int(row.get("m") or 0) == 0]
+            if points:
+                axis.scatter([float(row["cand_rate"]) for row in points],
+                             [float(row["recall"]) for row in points],
+                             marker="s", s=30, facecolors="none", edgecolors="#202080")
+                handles.append(Line2D([], [], marker="s", linestyle="", s=8,
+                                      markerfacecolor="none", markeredgecolor="#202080",
+                                      label="measured (m=0)"))
+            probes = [row for row in read_rows(measured) if int(row.get("m") or 0) > 0]
+            if probes:
+                axis.scatter([float(row["cand_rate"]) for row in probes],
+                             [float(row["recall"]) for row in probes],
+                             marker="^", s=26, color="#8b5a2b", alpha=0.8)
+                handles.append(Line2D([], [], marker="^", linestyle="", color="#8b5a2b",
+                                      label="measured (m>0)"))
+        if len(handles) > 2:
+            axis.legend(handles=handles, fontsize=7, loc="lower right")
+
         axis.axhline(0.95, color="black", linestyle="--", linewidth=0.8)
         axis.axvline(0.05, color="#8888cc", linestyle=":", linewidth=0.8)
         axis.text(0.052, 0.05, "candidate-rate target 5%", fontsize=7, color="#8888cc")
         axis.text(0.002, 0.955, "recall target 0.95", fontsize=7)
         axis.set_xscale("log")
-        axis.set_xlabel("predicted candidate rate C_hat (log)")
-        axis.set_ylabel("predicted recall R_hat")
+        axis.set_xlabel("candidate rate C (log)")
+        axis.set_ylabel("recall R")
         axis.set_ylim(0, 1.05)
-        axis.set_title(f"E2 theoretical Pareto front ({path.stem})")
+        axis.set_title(f"E2 Pareto front, theory vs measured ({path.stem})", fontsize=9)
         target = out / f"fig_s_curve_{path.stem}.png"
         figure.tight_layout()
         figure.savefig(target, dpi=150)
