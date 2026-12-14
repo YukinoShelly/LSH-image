@@ -41,14 +41,17 @@ def gather(pattern: str, results: Path) -> list[Path]:
 def fig_e1(results: Path, out: Path) -> list[Path]:
     """mAP per feature / ablation, from the unified e01 CSV."""
     rows_all: list[dict] = []
-    for path in gather("e01_feature_*.csv", results):
-        for row in read_rows(path):
-            # "e01_feature_selection.csv" (the older table) matches the glob too;
-            # only rows carrying the unified header belong in this figure.
-            if row.get("feature") and row.get("brute_map"):
-                rows_all.append(row)
+    # ``metrics_e01.csv`` is the contract name (handbook §8.9); the older
+    # ``e01_feature_<tier>.csv`` files are kept in the search for continuity.
+    for pattern in ("metrics_e01*.csv", "e01_feature_*.csv"):
+        for path in gather(pattern, results):
+            for row in read_rows(path):
+                # "e01_feature_selection.csv" (the legacy table) matches the
+                # glob too; only rows carrying the unified header belong here.
+                if row.get("feature") and row.get("brute_map"):
+                    rows_all.append(row)
     if not rows_all:
-        print("  跳过 fig_e1：还没有统一表头的 e01_feature_*.csv")
+        print("  跳过 fig_e1：还没有统一表头的 metrics_e01.csv")
         return []
     rows_all.sort(key=lambda item: -float(item["brute_map"]))
     labels = [row["feature"] for row in rows_all]

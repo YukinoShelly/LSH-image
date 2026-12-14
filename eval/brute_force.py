@@ -94,7 +94,10 @@ def load_ground_truth(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         is_query = np.load(path / "is_query.npy")
         return ids.astype(np.int64), groups.astype(np.int32), is_query.astype(bool)
 
-    shards = sorted(path.glob("*.parquet")) if path.is_dir() else [path]
+    # ``rglob`` so that ``--ground-truth ~/data/parquet`` works with the v3.0
+    # per-dataset layout (``parquet/<dataset>/part-*.parquet``) as well as with a
+    # flat directory of shards.
+    shards = sorted(path.rglob("*.parquet")) if path.is_dir() else [path]
     if not shards:
         raise SystemExit(f"no ground-truth parquet under {path}")
     import pyarrow.parquet as pq

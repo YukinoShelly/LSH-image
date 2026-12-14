@@ -46,6 +46,25 @@ UNIFIED_FIELDS = [
 CANDIDATES = ("dinov2", "clip", "resnet50")
 
 
+def write_unified_csv(target: Path, rows: list[dict], tier: str) -> int:
+    """Merge rows into the tier-keyed 16.5 CSV.
+
+    Handbook §8.9 names the file ``results/metrics_<exp>.csv`` without a tier in
+    the filename, and 16.5 carries ``tier`` as a column — so a run for one tier
+    replaces only that tier's rows and leaves the others intact.
+    """
+    kept: list[dict] = []
+    if target.is_file():
+        with target.open(encoding="utf-8", newline="") as handle:
+            kept = [row for row in csv.DictReader(handle) if row.get("tier") != tier]
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=UNIFIED_FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        for entry in kept + rows:
+            writer.writerow({key: entry.get(key, "") for key in UNIFIED_FIELDS})
+    return len(kept) + len(rows)
+
+
 def find_feature(directory: Path, model: str, tier: str) -> Path | None:
     """Prefer the contract file ``raw_<model>_<tier>.parquet``, fall back to ``.npy``."""
     contract = directory / f"raw_{model}_{tier.lower()}.parquet"
@@ -133,14 +152,10 @@ def main(argv=None) -> int:
         print(f"  跳过 {name:<22} {reason}")
 
     args.out.mkdir(parents=True, exist_ok=True)
-    target = args.out / f"e01_feature_{tier.lower()}.csv"
-    with target.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=UNIFIED_FIELDS)
-        writer.writeheader()
-        for entry in rows:
-            writer.writerow({key: entry.get(key, "") for key in UNIFIED_FIELDS})
+    target = args.out / "metrics_e01.csv"
+    total = write_unified_csv(target, rows, tier)
     print()
-    print(f"=== 已写入 {target}（契约 16.5 统一表头，{len(rows)} 行）===")
+    print(f"=== 已写入 {target}（契约 16.5 统一表头，本次 {len(rows)} 行，文件共 {total} 行）===")
 
     if rows:
         best = max(rows, key=lambda item: float(item["brute_map"]))
