@@ -207,7 +207,92 @@ def fig_s_curve(results: Path, out: Path) -> list[Path]:
     return written
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve)
+def fig_skew(results: Path, out: Path) -> list[Path]:
+    """E8: the bucket-size long tail, and what governing it costs in recall.
+
+    Left panel -- how many buckets of each size, log-log, one line per family.
+    Right panel -- cumulative share of all candidate pairs contributed by buckets
+    of at least that size, which is the shape E8 exists to show: for MinHash 5.8%
+    of the buckets produce 97.6% of the pairs, while SimHash is almost flat.
+
+    Both panels come from ``e08_bucket_tail_*.csv``; the recall panel needs
+    ``e08_skew_*.csv`` and is drawn as a third panel when that file exists.
+    """
+    tails: dict[str, dict[int, tuple[int, float]]] = {}
+    for path in gather("e08_bucket_tail_*.csv", results):
+        for row in read_rows(path):
+            algo = row.get("algo")
+            if not algo:
+                continue
+            size = int(row["size"])
+            tails.setdefault(algo, {})[size] = (int(row["buckets"]), float(row["pair_pct"]))
+    if not tails:
+        print("  跳过 fig_skew：还没有 e08_bucket_tail_*.csv（先跑 experiments.e08_skew）")
+        return []
+
+    cost_rows: list[dict] = []
+    for path in gather("e08_skew_*.csv", results):
+        cost_rows.extend(row for row in read_rows(path) if row.get("mode"))
+
+    figure, axes = plt.subplots(1, 3 if cost_rows else 2, figsize=(14 if cost_rows else 10, 3.8))
+    colors = {"minhash": "#c0392b", "simhash": "#2471a3", "mih": "#1e8449"}
+
+    for algo, sizes in sorted(tails.items()):
+        ordered = sorted(sizes)
+        color = colors.get(algo, "#555555")
+        axes[0].plot(ordered, [sizes[size][0] for size in ordered],
+                     label=algo, color=color, linewidth=1.4)
+        axes[1].plot(ordered, [sizes[size][1] for size in ordered],
+                     label=algo, color=color, linewidth=1.4)
+
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    axes[0].set_xlabel("bucket size (images)")
+    axes[0].set_ylabel("number of buckets (log)")
+    axes[0].set_title("E8 bucket-size long tail", fontsize=9)
+    axes[0].legend(fontsize=7)
+
+    axes[1].set_xscale("log")
+    axes[1].set_xlabel("bucket size at least (images)")
+    axes[1].set_ylabel("cumulative % of candidate pairs")
+    axes[1].set_title("Pairs contributed by the large buckets", fontsize=9)
+    for cap in (200, 500, 1000):
+        axes[1].axvline(cap, color="#aaaaaa", linestyle=":", linewidth=0.8)
+        axes[1].text(cap, 4, f"M={cap}", fontsize=6, rotation=90, color="#888888")
+    axes[1].legend(fontsize=7, loc="lower left")
+
+    if cost_rows:
+        for algo in sorted({row["algo"] for row in cost_rows}):
+            subset = [row for row in cost_rows if row["algo"] == algo]
+            baseline = next((float(row["edges"]) for row in subset if row["mode"] == "none"), None)
+            color = colors.get(algo, "#555555")
+            for mode, marker in (("truncate", "o"), ("split", "^")):
+                points = [row for row in subset
+                          if row["mode"] == mode and row["recall_vs_none"] != ""]
+                if not points:
+                    continue
+                points.sort(key=lambda row: int(row["candidates"]))
+                axes[2].plot([int(row["candidates"]) for row in points],
+                             [float(row["recall_vs_none"]) for row in points],
+                             marker=marker, color=color,
+                             label=f"{algo} {mode}", linewidth=1.0, markersize=5)
+            if baseline:
+                axes[2].axhline(1.0, color=color, linestyle="--", linewidth=0.7, alpha=0.5)
+        axes[2].set_xscale("log")
+        axes[2].set_xlabel("candidate pairs kept (log)")
+        axes[2].set_ylabel("recall vs mode=none")
+        axes[2].set_title("Cost of governing (E8)", fontsize=9)
+        axes[2].legend(fontsize=6, loc="lower right")
+        axes[2].set_ylim(0, 1.05)
+
+    target = out / "fig_e8_skew.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew)
 
 
 def main(argv=None) -> int:
