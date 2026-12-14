@@ -1,0 +1,186 @@
+"""Generate every report figure from the CSVs in ``results/`` -- task C-7.
+
+Handbook v3.0 is explicit that no figure is drawn by hand: each one is produced
+here from a CSV, and the file names match the figure numbers used in the report.
+The script is deliberately tolerant: a figure whose CSV does not exist yet is
+skipped with a message, so it can be re-run after every experiment.
+
+Currently generated:
+
+===========  =====================================================  ==========================
+figure       source                                                 content
+===========  =====================================================  ==========================
+``fig_e1``   ``results/*/e01_feature_*.csv``                       mAP per feature / ablation
+``fig_e1b``  ``results/*/e01_feature_selection.csv``              raw mAP table (any model)
+``fig_white````results/*/e02_whitening.csv``                      whitening effect
+``fig_s``    ``results/*/params_grid_*.csv``                      S-curve: R_hat vs C_hat
+===========  =====================================================  ==========================
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")               # headless: the VM has no display
+import matplotlib.pyplot as plt
+
+
+def read_rows(path: Path) -> list[dict]:
+    with path.open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def gather(pattern: str, results: Path) -> list[Path]:
+    return sorted(results.rglob(pattern))
+
+
+def fig_e1(results: Path, out: Path) -> list[Path]:
+    """mAP per feature / ablation, from the unified e01 CSV."""
+    rows_all: list[dict] = []
+    for path in gather("e01_feature_*.csv", results):
+        for row in read_rows(path):
+            # "e01_feature_selection.csv" (the older table) matches the glob too;
+            # only rows carrying the unified header belong in this figure.
+            if row.get("feature") and row.get("brute_map"):
+                rows_all.append(row)
+    if not rows_all:
+        print("  跳过 fig_e1：还没有统一表头的 e01_feature_*.csv")
+        return []
+    rows_all.sort(key=lambda item: -float(item["brute_map"]))
+    labels = [row["feature"] for row in rows_all]
+    values = [float(row["brute_map"]) for row in rows_all]
+    figure, axis = plt.subplots(figsize=(8, 0.6 * len(values) + 2))
+    axis.barh(labels, values, color="#2f6f9f")
+    axis.set_xlabel("mAP (Holidays, brute force)")
+    axis.set_xlim(0, 1.0)
+    axis.invert_yaxis()
+    for position, value in enumerate(values):
+        axis.text(value + 0.005, position, f"{value:.4f}", va="center", fontsize=9)
+    axis.set_title("E1 feature selection / ablation")
+    target = out / "fig_e1_feature_map.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_e1b(results: Path, out: Path) -> list[Path]:
+    """The older feature-selection table (kept for continuity with earlier runs)."""
+    paths = gather("e01_feature_selection.csv", results)
+    if not paths:
+        print("  跳过 fig_e1b：没有 e01_feature_selection.csv")
+        return []
+    rows = read_rows(paths[-1])
+    rows.sort(key=lambda item: -float(item["mAP"]))
+    figure, axis = plt.subplots(figsize=(8, 3.2))
+    axis.bar([row["model"] for row in rows], [float(row["mAP"]) for row in rows], color="#4f8f5f")
+    axis.set_ylabel("mAP")
+    axis.set_ylim(0, 1.0)
+    for position, row in enumerate(rows):
+        axis.text(position, float(row["mAP"]) + 0.01, row["mAP"], ha="center", fontsize=9)
+    axis.set_title("E1 brute-force mAP by feature")
+    target = out / "fig_e1b_feature_selection.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_white(results: Path, out: Path) -> list[Path]:
+    """Whitening: mAP before/after plus the random-pair cosine drop."""
+    paths = gather("e02_whitening.csv", results)
+    if not paths:
+        print("  跳过 fig_white：没有 e02_whitening.csv")
+        return []
+    row = read_rows(paths[-1])[-1]
+    before_cos = float(row["mean_cosine_before"])
+    after_cos = float(row["mean_cosine_after"])
+    figure, (left, right) = plt.subplots(1, 2, figsize=(9, 3.4))
+    left.bar(["before", "after"], [before_cos, after_cos], color=["#a06060", "#4f8f5f"])
+    left.set_title("random-pair cosine")
+    left.axhline(0, color="black", linewidth=0.8)
+    for position, value in enumerate((before_cos, after_cos)):
+        left.text(position, value, f"{value:+.4f}", ha="center",
+                  va="bottom" if value >= 0 else "top", fontsize=9)
+    left.set_ylabel("cosine")
+
+    base = None
+    for candidate in gather("e01_feature_selection.csv", results):
+        for entry in read_rows(candidate):
+            if entry["model"] == "dinov2":
+                base = float(entry["mAP"])
+    values = [value for value in (base, float(row["mAP"])) if value is not None]
+    names = ["dinov2", f"white{row['output_dim']}-d"][-len(values):]
+    right.bar(names, values, color=["#7f7fbf", "#4f8f5f"])
+    right.set_ylim(0, 1.0)
+    right.set_title("mAP before/after whitening")
+    for position, value in enumerate(values):
+        right.text(position, value + 0.01, f"{value:.4f}", ha="center", fontsize=9)
+    target = out / "fig_whitening.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_s_curve(results: Path, out: Path) -> list[Path]:
+    """S-curve: predicted recall against predicted candidate rate for every (b, r)."""
+    paths = gather("params_grid_*.csv", results)
+    if not paths:
+        print("  跳过 fig_s：没有 params_grid_*.csv")
+        return []
+    written = []
+    for path in paths:
+        rows = read_rows(path)
+        figure, axis = plt.subplots(figsize=(6.4, 4.4))
+        for row in rows:
+            rate = float(row["C_hat"])
+            recall = float(row["R_hat"])
+            feasible = row["feasible"].strip().lower() == "true"
+            axis.scatter(rate, recall, color="#4f8f5f" if feasible else "#a06060",
+                         marker="o" if feasible else "x")
+            axis.annotate(f"({row['b']},{row['r']})", (rate, recall),
+                          textcoords="offset points", xytext=(4, 3), fontsize=7)
+        axis.axhline(0.95, color="black", linestyle="--", linewidth=0.8)
+        axis.axvline(0.05, color="#8888cc", linestyle=":", linewidth=0.8)
+        axis.text(0.052, 0.05, "candidate-rate target 5%", fontsize=7, color="#8888cc")
+        axis.text(0.002, 0.955, "recall target 0.95", fontsize=7)
+        axis.set_xscale("log")
+        axis.set_xlabel("predicted candidate rate C_hat (log)")
+        axis.set_ylabel("predicted recall R_hat")
+        axis.set_ylim(0, 1.05)
+        axis.set_title(f"E2 theoretical Pareto front ({path.stem})")
+        target = out / f"fig_s_curve_{path.stem}.png"
+        figure.tight_layout()
+        figure.savefig(target, dpi=150)
+        plt.close(figure)
+        written.append(target)
+    return written
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="从 results/*.csv 生成全部图表（C-7）")
+    parser.add_argument("--results", type=Path, default=Path.home() / "results")
+    parser.add_argument("--out", type=Path, default=Path("figures"))
+    args = parser.parse_args(argv)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    print(f"=== 从 {args.results} 生成图表到 {args.out} ===")
+    written: list[Path] = []
+    for builder in BUILDERS:
+        written.extend(builder(args.results, args.out))
+    print(f"=== 共生成 {len(written)} 张图 ===")
+    for path in written:
+        print(f"  {path}")
+    return 0 if written else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
