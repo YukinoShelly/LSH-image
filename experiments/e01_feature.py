@@ -58,7 +58,8 @@ def write_unified_csv(target: Path, rows: list[dict], tier: str) -> int:
         with target.open(encoding="utf-8", newline="") as handle:
             kept = [row for row in csv.DictReader(handle) if row.get("tier") != tier]
     with target.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=UNIFIED_FIELDS, extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=UNIFIED_FIELDS,
+                                extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for entry in kept + rows:
             writer.writerow({key: entry.get(key, "") for key in UNIFIED_FIELDS})

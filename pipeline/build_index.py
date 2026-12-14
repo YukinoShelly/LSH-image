@@ -423,7 +423,8 @@ def write_bucket_stats(path, stats: dict) -> Path:
                 if (row.get("algo"), row.get("tier")) != (stats["algo"], stats["tier"])
             ]
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=BUCKET_STATS_FIELDS, extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=BUCKET_STATS_FIELDS,
+                                extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for row in kept + [stats]:
             writer.writerow({field: row.get(field, "") for field in BUCKET_STATS_FIELDS})

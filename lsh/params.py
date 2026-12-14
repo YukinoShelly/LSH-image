@@ -190,7 +190,7 @@ def write_params_grid_csv(path, grid: list[dict]) -> None:
     target = _Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=PARAMS_GRID_FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=PARAMS_GRID_FIELDS, lineterminator="\n")
         writer.writeheader()
         for row in grid:
             writer.writerow(
