@@ -187,11 +187,20 @@ class SummariseSizesTest(unittest.TestCase):
         for field, percentile in (("p50", 50), ("p90", 90), ("p99", 99)):
             self.assertAlmostEqual(stats[field], round(float(np.percentile(sizes, percentile)), 2))
 
-    def test_a_single_oversized_bucket_shows_up_in_p99_and_max(self):
-        """The skew signal E8 looks for: most buckets tiny, one dominating."""
+    def test_a_single_oversized_bucket_is_caught_by_max_not_p99(self):
+        """One dominating bucket sits above P99 -- which is why B-3 reports max too."""
         sizes = np.concatenate([np.ones(1000, dtype=np.int64), [50_000]])
         stats = summarise_sizes(sizes)
         self.assertEqual(stats["max"], 50_000)
+        self.assertEqual(stats["p99"], 1.0)
+
+    def test_broad_skew_lifts_p99_above_the_median(self):
+        """2% of buckets holding thousands of ids is the shape E8 has to treat."""
+        sizes = np.concatenate([
+            np.ones(980, dtype=np.int64), np.full(20, 5_000, dtype=np.int64),
+        ])
+        stats = summarise_sizes(sizes)
+        self.assertEqual(stats["p50"], 1.0)
         self.assertGreater(stats["p99"], stats["p50"])
 
     def test_empty_is_rejected(self):
