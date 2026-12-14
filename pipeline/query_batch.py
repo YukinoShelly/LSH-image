@@ -22,9 +22,11 @@ Two details decide whether this is cheap or a shuffle storm:
    :func:`candidate_pairs` reuses the index's own partition count. If the two
    disagree, Spark falls back to a full shuffle join and B-3's layout is wasted --
    so a mismatch is an error, not a silent slow path.
-2. **Top-k is merged locally, not with ``groupByKey``.** ``distinct`` leaves every
-   ``(qid, id)`` pair of one query in a single partition, so each partition is
-   reduced to ``k`` entries per query before anything crosses the network.
+2. **Top-k is merged locally, not with ``groupByKey``.** ``distinct`` partitions by
+   the hash of the whole ``(qid, id)`` tuple, so one query's candidates land in
+   several partitions. Each partition reduces its own share to ``k`` entries and a
+   final ``reduceByKey`` merges the partials, so no executor ever holds a query's
+   entire candidate list -- which is what ``groupByKey`` would force.
 
 ``chunk`` (``config.query.chunk``) bounds the driver: queries are processed in
 batches, so a huge query set never materialises at once.
@@ -238,7 +240,9 @@ def candidate_pairs(index, probe_keys, partitions: int | None = None):
 
     The query side is partitioned with the index's own partition count so the join
     stays co-partitioned (handbook 8.5). ``distinct`` then drops the duplicates
-    that come from several bands and several probes hitting the same image.
+    that come from several bands and several probes hitting the same image; note
+    that it partitions by the hash of ``(qid, id)``, so one query's candidates end
+    up spread over several partitions.
     """
     current = int(index.getNumPartitions())
     chosen = int(partitions if partitions is not None else current)

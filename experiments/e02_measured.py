@@ -30,7 +30,6 @@ Feed it to part 1 with ``--measured``.
 
 from __future__ import annotations
 
-from collections import defaultdict
 import argparse
 import csv
 import json
@@ -60,17 +59,18 @@ def load_positives(path) -> dict[int, set[int]]:
     return {int(query): {int(value) for value in positives} for query, positives in raw.items()}
 
 
-def _collect_candidates(items):
-    """Group ``(qid, id)`` into ``(qid, [ids])`` inside one partition.
+def _collect_candidates(candidates):
+    """``RDD[(qid, id)]`` -> ``{qid: [ids]}`` with every partition merged in.
 
-    ``distinct`` has already shuffled by ``(qid, id)``, so every query is complete
-    within a single partition and this grouping loses nothing.
+    ``distinct`` partitions by the hash of the whole ``(qid, id)`` tuple, so one
+    query's candidates are spread over all partitions -- collecting them needs a
+    ``reduceByKey``, not a plain ``collect`` into a dict, which would silently keep
+    only the last partition's share.
     """
-    grouped: dict[int, list[int]] = defaultdict(list)
-    for qid, image_id in items:
-        grouped[int(qid)].append(int(image_id))
-    for qid, ids in grouped.items():
-        yield qid, ids
+    merged = candidates.map(
+        lambda pair: (int(pair[0]), [int(pair[1])])
+    ).reduceByKey(lambda left, right: left + right)
+    return dict(merged.collect())
 
 
 def measure_config(context, config, tier, params: IndexParams, probes: int,
@@ -85,7 +85,7 @@ def measure_config(context, config, tier, params: IndexParams, probes: int,
     try:
         keys = query_key_rdd(queries, params, probes)
         candidates = candidate_pairs(index, keys, index.getNumPartitions()).cache()
-        collected = dict(candidates.mapPartitions(_collect_candidates).collect())
+        collected = _collect_candidates(candidates)
         candidates.unpersist()
     finally:
         queries.unpersist()
