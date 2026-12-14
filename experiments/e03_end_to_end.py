@@ -307,10 +307,11 @@ def main(argv=None) -> int:
                 features_path=args.features, rerank=args.rerank, chunk=args.chunk,
             )
             # Ranking overlap against the oracle top-k, recomputed with the real sets.
-            overlap = float(np.mean([
-                len(set(row["topk_ids"]) & oracle_top.get(int(row["qid"]), set()))
+            overlaps = [
+                len(set(row["topk_ids"]) & oracle_top[int(row["qid"])]) / float(args.topk)
                 for row in result["rows"] if int(row["qid"]) in oracle_top
-            ])) if result["rows"] else 0.0
+            ]
+            overlap = float(np.mean(overlaps)) if overlaps else 0.0
 
             loss = oracle["mAP"] - result["mAP"]
             lsh_only = loss - truncation_loss
@@ -344,7 +345,7 @@ def main(argv=None) -> int:
                 "notes": (f"oracle_at_k={oracle['mAP_at_k']:.4f}; "
                           f"truncation_loss={truncation_loss:.4f}; "
                           f"lsh_attributable_loss={lsh_only:.4f}; "
-                          f"recall_at_100=与暴力 top{args.topk} 的排序重合; "
+                          f"recall_at_100=与暴力 top{args.topk} 的排序重合比例; "
                           f"e2_cand_recall={measured_row.get('recall', '')}"),
             })
     finally:

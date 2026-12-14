@@ -159,6 +159,7 @@ def reference_candidates(matrix, ids, query_rows, params, probes):
         candidates = set()
         for key in keys:
             candidates.update(buckets.get(int(key), ()))
+        candidates.discard(int(ids[row]))       # a query is never its own candidate
         found[int(ids[row])] = candidates
     return found
 
@@ -437,6 +438,15 @@ class LocalIndexTest(unittest.TestCase):
             self.assertEqual(by_qid[qid]["topk_ids"], [value for value, _ in wanted])
             for got, want in zip(by_qid[qid]["topk_scores"], [score for _, score in wanted]):
                 self.assertAlmostEqual(got, want, places=5)
+
+    def test_a_query_never_returns_itself(self):
+        """Handbook 9.2: ``ranked_ids`` excludes the query, or every rank shifts."""
+        result = self.run_query(SIMHASH, probe_count=0, topk=10,
+                                features_path=self.features_path,
+                                index_result=self.simhash_index)
+        self.assertTrue(result.rows)
+        for row in result.rows:
+            self.assertNotIn(row["qid"], row["topk_ids"])
 
     def test_more_probes_only_add_candidates(self):
         plain = self.run_query(SIMHASH, probe_count=0, topk=5,

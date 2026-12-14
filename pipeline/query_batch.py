@@ -252,7 +252,12 @@ def candidate_pairs(index, probe_keys, partitions: int | None = None):
             "两端必须相同，否则会退化成全量 Shuffle join（handbook 8.5）"
         )
     aligned = probe_keys.partitionBy(chosen)
-    return index.join(aligned).map(lambda pair: (pair[1][1], pair[1][0])).distinct()
+    pairs = index.join(aligned).map(lambda pair: (pair[1][1], pair[1][0]))
+    # A query must never be its own candidate: handbook 9.2 defines ``ranked_ids``
+    # as already excluding the query, and ``eval.metrics.average_precision`` counts
+    # it that way. Leaving it in puts the query at rank 1 (cosine 1.0) and pushes
+    # every real hit down one place, which halves AP for single-positive queries.
+    return pairs.filter(lambda pair: pair[0] != pair[1]).distinct()
 
 
 # ---------------------------------------------------------------------------
