@@ -511,8 +511,13 @@ def query_batch(
             context, config, tier, algo, features_path=features_path, phash_path=phash_path
         )
     else:
-        db_features = source_rdd(context, config, tier, algo,
-                                 features_path=features_path, phash_path=phash_path)
+        # The join mode must normalise the *library* side too: ``load_database``
+        # does it for the broadcast path, and skipping it here would score
+        # ``dot(v, q)`` instead of ``cos`` for any vector that is not already unit
+        # length, making the two rerank modes disagree.
+        db_features = source_rdd(
+            context, config, tier, algo, features_path=features_path, phash_path=phash_path
+        ).map(lambda pair: (int(pair[0]), normalise(pair[1])))
 
     shards = []
     for start in range(0, query_ids.size, batch):

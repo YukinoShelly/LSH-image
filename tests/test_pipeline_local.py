@@ -453,6 +453,12 @@ class LocalIndexTest(unittest.TestCase):
                            sum(row["cand_count"] for row in plain.rows))
 
     def test_both_rerank_modes_agree(self):
+        """Same candidates and same scores; only float rounding may swap a near-tie.
+
+        Broadcast scores with one batched float32 matmul, join scores pair by pair,
+        so two candidates whose cosines differ by ~1e-7 can change places. The
+        candidate counts, the top-1 and the score sequence must still match.
+        """
         broadcast = self.run_query(SIMHASH, probe_count=1, topk=5, rerank="broadcast",
                                    features_path=self.features_path,
                                    index_result=self.simhash_index)
@@ -463,7 +469,11 @@ class LocalIndexTest(unittest.TestCase):
                          [row["cand_count"] for row in joined.rows])
         for left, right in zip(broadcast.rows, joined.rows):
             self.assertEqual(left["qid"], right["qid"])
-            self.assertEqual(set(left["topk_ids"][:5]), set(right["topk_ids"][:5]))
+            self.assertEqual(left["topk_ids"][0], right["topk_ids"][0])
+            for got, want in zip(sorted(left["topk_scores"], reverse=True),
+                                 sorted(right["topk_scores"], reverse=True)):
+                self.assertAlmostEqual(got, want, places=5)
+            self.assertLessEqual(len(set(left["topk_ids"]) - set(right["topk_ids"])), 1)
 
     def test_minhash_query_matches_the_reference(self):
         from lsh.banding import minhash_band_keys
@@ -535,7 +545,7 @@ class LocalIndexTest(unittest.TestCase):
 
         keys = self.context.parallelize([(0, 1)])
         with self.assertRaises(SystemExit):
-            candidate_pairs(self.simhash_index, keys, PARTITIONS + 3)
+            candidate_pairs(self.simhash_index.index, keys, PARTITIONS + 3)
 
 
 if __name__ == "__main__":
