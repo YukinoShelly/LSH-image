@@ -510,6 +510,7 @@ class LocalIndexTest(unittest.TestCase):
             candidates = set()
             for key in keys_of(self.matrix[row_index]):
                 candidates.update(buckets.get(int(key), ()))
+            candidates.discard(int(qid))        # a query is never its own candidate
             self.assertEqual(by_qid[qid]["cand_count"], len(candidates))
 
     def test_mih_query_orders_by_hamming(self):
@@ -530,6 +531,7 @@ class LocalIndexTest(unittest.TestCase):
             candidates = set()
             for key in mih_keys(self.codes[row_index], segments=MIH.segments, bits=64):
                 candidates.update(buckets.get(int(key), ()))
+            candidates.discard(int(qid))        # a query is never its own candidate
             self.assertEqual(by_qid[qid]["cand_count"], len(candidates))
             wanted = reference_hamming_topk(self.codes, self.phash_ids, row_index, candidates, k)
             self.assertEqual(by_qid[qid]["topk_ids"], [value for value, _ in wanted])
