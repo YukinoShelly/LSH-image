@@ -33,7 +33,7 @@
 
 ### 尚未实现
 
-`pipeline/` 的 B-4 批量查询、B-5 近重复、B-6 连通分量，`eval/spark_metrics.py`，合成特征，真实检索器接入，演示实验看板，以及 E3–E13 的实测部分（B-3 建索引已完成）。M/L 档缺 MIRFLICKR 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
+`pipeline/` 的 B-5 近重复、B-6 连通分量，`eval/spark_metrics.py`，合成特征，真实检索器接入，演示实验看板，以及 E3–E13 的实测部分（B-3 建索引、B-4 批量查询已完成）。M/L 档缺 MIRFLICKR 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
 
 ## 本地运行
 
