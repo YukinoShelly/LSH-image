@@ -11,15 +11,15 @@ Deliverable: ``results/params_grid_<tier>.csv`` with columns
 ``b, r, k_sig, R_hat, C_hat, threshold, feasible`` (handbook A-3), plus the
 chosen configuration printed and stored in the JSON report.
 
-**What this script cannot do yet** -- and deliberately does not fake:
+Part 2 is the *measured* side: ``experiments/e02_measured.py`` pushes the same
+grid through the real B-3 index and B-4 query chain and writes
+``results/e02_measured_<tier>.csv``; pass it with ``--measured`` to get the
+relative error against the handbook's 10% budget.
 
-Part 2 of E2 is the *measured* side: build the index, query, and compare the
-measured recall / candidate rate with ``R_hat`` / ``C_hat`` (handbook target:
-relative error <= 10%). That needs ``pipeline/build_index.py`` and
-``pipeline/query_batch.py``, which are member B's Must items B-3 and B-4 and are
-not implemented yet. Run with ``--measured results/e02_measured_<tier>.csv`` once
-they exist; until then the script reports only the theoretical curve and says so,
-instead of printing a comparison against numbers that do not exist.
+Only the ``m = 0`` rows of that file take part in the comparison -- ``R_hat`` and
+``C_hat`` model pure banding, with no multi-probe lookups. The probe runs are
+reported as their own block, because "how much recall does m buy, and what does it
+cost in candidate rate" is the second half of the E2 story.
 """
 
 from __future__ import annotations
@@ -70,8 +70,16 @@ def load_measured(path: Path) -> list[dict]:
 
 
 def compare_with_measured(grid: list[dict], measured: list[dict]) -> list[dict]:
-    """Join the prediction with the measurement on ``(b, r)`` and compute the error."""
-    lookup = {(int(row["b"]), int(row["r"])): row for row in measured}
+    """Join the prediction with the measurement on ``(b, r)`` and compute the error.
+
+    Only ``m = 0`` rows are comparable: ``R_hat``/``C_hat`` model pure banding with
+    no multi-probe lookups. Probe runs are summarised separately.
+    """
+    lookup = {
+        (int(row["b"]), int(row["r"])): row
+        for row in measured
+        if int(row.get("m") or 0) == 0
+    }
     merged: list[dict] = []
     for row in grid:
         hit = lookup.get((row["bands"], row["rows"]))
@@ -162,7 +170,8 @@ def main(argv=None) -> int:
         print("  E2 第二部分需要 B-3 建索引 + B-4 查询重排产出实测召回/候选率，")
         print("  再用 --measured 指向那份 CSV。当前只报告理论曲线（不虚构实测值）。")
     else:
-        merged = compare_with_measured(grid, load_measured(args.measured))
+        measured = load_measured(args.measured)
+        merged = compare_with_measured(grid, measured)
         if not merged:
             raise SystemExit(f"{args.measured} 里没有能与 (b, r) 网格对上的行")
         inside = sum(1 for row in merged if row["within_10pct"])
@@ -177,6 +186,21 @@ def main(argv=None) -> int:
                   f"{row['cand_rate_rel_error']:>7.1%}")
         report["comparison"] = merged
         report["within_10pct"] = inside
+
+        probes = [row for row in measured if int(row.get("m") or 0) > 0]
+        if probes:
+            print()
+            print(f"=== 多探针的实测效果（{len(probes)} 组；理论模型不含探针，故单列）===")
+            print(f"  {'b':>4} {'r':>3} {'m':>3} {'R_meas':>8} {'C_meas':>8}")
+            for row in sorted(probes, key=lambda item: (int(item["b"]), int(item["r"]),
+                                                        int(item["m"]))):
+                print(f"  {int(row['b']):>4} {int(row['r']):>3} {int(row['m']):>3} "
+                      f"{float(row['recall']):>8.4f} {float(row['cand_rate']):>8.4f}")
+            report["probes"] = [
+                {"b": int(row["b"]), "r": int(row["r"]), "m": int(row["m"]),
+                 "recall": float(row["recall"]), "cand_rate": float(row["cand_rate"])}
+                for row in probes
+            ]
 
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / f"e02_params_{args.tier.lower()}_report.json").write_text(
