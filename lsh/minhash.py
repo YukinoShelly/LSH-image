@@ -26,7 +26,17 @@ from dataclasses import dataclass
 from functools import lru_cache
 import numpy as np
 
-__all__ = ["PRIME", "DEFAULT_QUANT", "MinHash", "counts", "multiset_elements"]
+__all__ = [
+    "DEFAULT_QUANT",
+    "PRIME",
+    "MinHash",
+    "counts",
+    "generalized_jaccard",
+    "make_coefficients",
+    "minhash_signature",
+    "multiset_elements",
+    "to_multiset_counts",
+]
 
 PRIME = (1 << 31) - 1
 DEFAULT_QUANT = 1000
@@ -163,3 +173,68 @@ class MinHash:
         if union == 0.0:
             raise ValueError("both multisets are empty")
         return float(np.minimum(left_counts, right_counts).sum()) / union
+
+
+# ---------------------------------------------------------------------------
+# Contract names (handbook v3.0, task A-4)
+# ---------------------------------------------------------------------------
+
+
+def to_multiset_counts(vector, quant: int = DEFAULT_QUANT, split_sign: bool = True) -> np.ndarray:
+    """Contract A-4: quantized multiplicities ``c_j`` of one feature vector."""
+    return counts(vector, quant=quant, split_sign=split_sign)
+
+
+def make_coefficients(hashes: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Contract A-4: the ``(A, Bc)`` permutation coefficients for one seed.
+
+    ``a_i`` in ``[1, p)`` and ``b_i`` in ``[0, p)`` with ``p = 2**31 - 1``, as
+    appendix B item 7 requires (keeps ``a_i * e`` inside int64).
+    """
+    if not isinstance(hashes, (int, np.integer)) or isinstance(hashes, bool):
+        raise TypeError("hashes must be an integer")
+    if int(hashes) <= 0:
+        raise ValueError("hashes must be positive")
+    return _cached_coefficients(int(hashes), int(seed))
+
+
+def minhash_signature(
+    multiplicities,
+    coefficients_a,
+    coefficients_b,
+    quant: int = DEFAULT_QUANT,
+) -> np.ndarray:
+    """Contract A-4: the ``int64[K]`` MinHash signature of one multiplicity vector.
+
+    ``QMAX`` is the encoding stride: an element ``(j, t)`` becomes
+    ``e = j * (quant + 1) + t``, so the stride has to be passed together with the
+    counts that produced it.
+    """
+    caps = np.asarray(multiplicities)
+    a = np.asarray(coefficients_a, dtype=np.int64).ravel()
+    b = np.asarray(coefficients_b, dtype=np.int64).ravel()
+    if a.size == 0 or a.size != b.size:
+        raise ValueError("coefficient arrays must be non-empty and the same length")
+    if np.any(a <= 0) or np.any(a >= PRIME):
+        raise ValueError("A coefficients must lie in [1, PRIME)")
+    if np.any(b < 0) or np.any(b >= PRIME):
+        raise ValueError("B coefficients must lie in [0, PRIME)")
+
+    elements = multiset_elements(caps, quant=quant)
+    if elements.max() >= (1 << 31):
+        raise ValueError("encoded elements must stay below 2**31")
+    hashed = (a[:, None] * elements[None, :] + b[:, None]) % PRIME
+    return hashed.min(axis=1).astype(np.int64)
+
+
+def generalized_jaccard(left, right, quant: int = DEFAULT_QUANT,
+                        split_sign: bool = True) -> float:
+    """Contract A-4: ``sum min / sum max`` of two vectors' multiplicity vectors."""
+    left_counts = counts(left, quant=quant, split_sign=split_sign)
+    right_counts = counts(right, quant=quant, split_sign=split_sign)
+    if left_counts.shape != right_counts.shape:
+        raise ValueError("both vectors must have the same dimension")
+    union = float(np.maximum(left_counts, right_counts).sum())
+    if union == 0.0:
+        raise ValueError("both multisets are empty")
+    return float(np.minimum(left_counts, right_counts).sum()) / union

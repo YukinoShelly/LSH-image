@@ -1,0 +1,11 @@
+{
+  "queries": 500,
+  "library": 32098,
+  "positives": 991,
+  "mAP": 0.8719974162378418,
+  "median_first_hit": 1,
+  "pos_recall@10": 0.9303234487734487,
+  "pos_recall@100": 0.9850809523809524,
+  "elapsed_seconds": 4.1,
+  "tier": "S"
+}

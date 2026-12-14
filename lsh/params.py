@@ -22,12 +22,19 @@ import numpy as np
 __all__ = [
     "HANDBOOK_BANDS_GRID",
     "HANDBOOK_ROWS_GRID",
-    "simhash_bit_collision",
-    "band_candidate_probability",
+    "PARAMS_GRID_FIELDS",
     "approximate_threshold",
-    "theoretical_recall",
-    "theoretical_candidate_rate",
+    "band_candidate_probability",
+    "choose_params",
     "grid_search",
+    "p_cand",
+    "p_simhash",
+    "predict_cand_rate",
+    "predict_recall",
+    "simhash_bit_collision",
+    "theoretical_candidate_rate",
+    "theoretical_recall",
+    "write_params_grid_csv",
 ]
 
 # The grid the handbook searches in section 6.2.
@@ -117,3 +124,83 @@ def grid_search(
             )
     rows.sort(key=lambda row: (not row["feasible"], row["candidate_rate"], row["signature_bits"]))
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Contract names (handbook v3.0, task A-3)
+# ---------------------------------------------------------------------------
+
+
+def p_simhash(cosines):
+    """Contract A-3: ``p(cos) = 1 - theta / pi`` for one random hyperplane."""
+    return simhash_bit_collision(cosines)
+
+
+def p_cand(probability, bands: int, rows: int):
+    """Contract A-3: ``1 - (1 - p**r)**b`` for a *bit-collision* probability."""
+    _check_banding(bands, rows)
+    p = np.asarray(probability, dtype=np.float64)
+    if not np.all(np.isfinite(p)):
+        raise ValueError("p must be finite")
+    if np.any((p < 0.0) | (p > 1.0)):
+        raise ValueError("p must lie in [0, 1]")
+    return 1.0 - (1.0 - p ** int(rows)) ** int(bands)
+
+
+def predict_recall(pos_cos, bands: int, rows: int) -> float:
+    """Contract A-3: expected candidate recall over the true-neighbour cosines."""
+    return theoretical_recall(pos_cos, bands, rows)
+
+
+def predict_cand_rate(all_cos, bands: int, rows: int) -> float:
+    """Contract A-3: expected candidate rate over the all-pair cosines."""
+    return theoretical_candidate_rate(all_cos, bands, rows)
+
+
+def choose_params(
+    pos_cos,
+    all_cos,
+    min_recall: float = 0.95,
+    bands_grid=HANDBOOK_BANDS_GRID,
+    rows_grid=HANDBOOK_ROWS_GRID,
+) -> tuple[dict | None, list[dict]]:
+    """Contract A-3: pick the cheapest ``(b, r)`` that clears ``min_recall``.
+
+    Returns ``(best, grid)``. ``grid`` is the fully scored table (sorted by
+    :func:`grid_search`) which the report plots as the S-curve and the
+    recall-vs-candidate-rate Pareto front; ``best`` is ``None`` when no
+    configuration reaches the target, and the caller must report that rather
+    than silently picking an infeasible one.
+    """
+    grid = grid_search(
+        pos_cos, all_cos, min_recall=min_recall, bands_grid=bands_grid, rows_grid=rows_grid
+    )
+    best = next((row for row in grid if row["feasible"]), None)
+    return best, grid
+
+
+PARAMS_GRID_FIELDS = ["b", "r", "k_sig", "R_hat", "C_hat", "threshold", "feasible"]
+
+
+def write_params_grid_csv(path, grid: list[dict]) -> None:
+    """Write ``results/params_grid_<tier>.csv`` -- the A-3 deliverable."""
+    import csv
+    from pathlib import Path as _Path
+
+    target = _Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=PARAMS_GRID_FIELDS)
+        writer.writeheader()
+        for row in grid:
+            writer.writerow(
+                {
+                    "b": row["bands"],
+                    "r": row["rows"],
+                    "k_sig": row["signature_bits"],
+                    "R_hat": f"{row['recall']:.6f}",
+                    "C_hat": f"{row['candidate_rate']:.6f}",
+                    "threshold": f"{row['threshold']:.6f}",
+                    "feasible": row["feasible"],
+                }
+            )

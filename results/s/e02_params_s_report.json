@@ -1,0 +1,26 @@
+{
+  "tier": "S",
+  "ground_truth": "/home/male/results/s/gt_topk_s.npz",
+  "distribution": {
+    "pos_samples": 991,
+    "pos_mean": 0.7531780543785043,
+    "pos_p05": 0.39967523515224457,
+    "pos_p50": 0.7982595562934875,
+    "pos_p95": 0.9500377476215363,
+    "all_samples": 99998,
+    "all_mean": 0.0010658817804724725,
+    "all_p95": 0.10391514524817459,
+    "all_p99": 0.1773057740926742
+  },
+  "min_recall": 0.95,
+  "best": {
+    "bands": 128,
+    "rows": 10,
+    "signature_bits": 1280,
+    "recall": 0.9622343634121677,
+    "candidate_rate": 0.1256869512123941,
+    "threshold": 0.6155722066724582,
+    "feasible": true
+  },
+  "grid_size": 16
+}

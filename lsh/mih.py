@@ -26,11 +26,14 @@ import numpy as np
 __all__ = [
     "BITS",
     "DEFAULT_SEGMENTS",
+    "bit_sample_keys",
     "bit_sampling_collision",
     "bucket_keys",
+    "hamming",
     "hamming_distance",
     "join_code",
     "max_exact_distance",
+    "mih_keys",
     "split_code",
 ]
 
@@ -129,3 +132,61 @@ def bit_sampling_collision(distance: int, bits: int = BITS) -> float:
     if not 0 <= int(distance) <= bits:
         raise ValueError(f"distance must be within [0, {bits}], got {distance}")
     return 1.0 - int(distance) / bits
+
+
+# ---------------------------------------------------------------------------
+# Contract names (handbook v3.0, task A-5)
+# ---------------------------------------------------------------------------
+
+
+def hamming(left: int, right: int, bits: int = BITS) -> int:
+    """Contract A-5: population count of ``left ^ right``."""
+    return hamming_distance(left, right, bits=bits)
+
+
+def mih_keys(code: int, segments: int = DEFAULT_SEGMENTS, bits: int = BITS) -> list[int]:
+    """Contract A-5: the ``segments`` multi-index bucket keys of one 64-bit hash."""
+    return bucket_keys(code, segments=segments, bits=bits)
+
+
+def bit_sample_keys(code: int, indices, bands: int, rows: int,
+                    bits: int = BITS) -> list[int]:
+    """Contract A-5: bit-sampling band keys for one hash.
+
+    ``indices`` holds ``bands * rows`` bit positions; band ``b`` reads
+    ``indices[b*rows : (b+1)*rows]`` and packs the sampled bits into one integer
+    code, so the key is ``(b << rows) | code`` -- the same integer layout as
+    SimHash, which is what lets the same banding/index code serve both families.
+
+    Bit sampling is probabilistic (``P[collision] = 1 - d_H/bits``), unlike
+    multi-index hashing, which is exact within ``segments - 1``. E7 compares the
+    two, which is why both live here.
+    """
+    bits = _check_bits(bits)
+    for name, value in (("bands", bands), ("rows", rows)):
+        if not isinstance(value, (int, np.integer)) or isinstance(value, bool):
+            raise TypeError(f"{name} must be an integer")
+        if int(value) <= 0:
+            raise ValueError(f"{name} must be positive, got {value}")
+    value = _check_code(code, bits)
+    positions = np.asarray(indices).ravel()
+    if not np.issubdtype(positions.dtype, np.integer):
+        raise TypeError("bit indices must be integers")
+    if positions.size != int(bands) * int(rows):
+        raise ValueError(
+            f"expected {int(bands) * int(rows)} bit indices, got {positions.size}"
+        )
+    if int(positions.min()) < 0 or int(positions.max()) >= bits:
+        raise ValueError(f"bit indices must lie in [0, {bits})")
+
+    keys: list[int] = []
+    for band in range(int(bands)):
+        chunk = positions[band * int(rows):(band + 1) * int(rows)]
+        # Shift with Python ints: `value` may exceed int64 (a 64-bit hash with the
+        # top bit set), and shifting it by a numpy integer would overflow.
+        code_band = 0
+        for offset, position in enumerate(chunk):
+            if (value >> int(position)) & 1:
+                code_band |= 1 << offset
+        keys.append((band << int(rows)) | code_band)
+    return keys

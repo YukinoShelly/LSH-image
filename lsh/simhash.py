@@ -22,9 +22,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 import numpy as np
 
-__all__ = ["SimHash", "projection_matrix"]
+__all__ = [
+    "SimHash",
+    "derive_seed",
+    "make_hyperplanes",
+    "project",
+    "projection_matrix",
+    "sign_batch",
+]
 
 # (bands << rows) | code must stay inside a signed 64-bit integer.
 _MAX_BANDS_TIMES_CODES = 2 ** 63
@@ -54,6 +62,60 @@ def projection_matrix(dim: int, bands: int, rows: int, seed: int) -> np.ndarray:
     if dim <= 0 or bands <= 0 or rows <= 0:
         raise ValueError("dim, bands and rows must be positive integers")
     return _cached_projection_matrix(dim, bands, rows, seed)
+
+
+def derive_seed(*parts) -> int:
+    """Derive a reproducible 64-bit seed from ``(config.seed, family, params...)``.
+
+    Handbook 16.3 requires every random parameter to come from
+    ``(config.seed, 族名, 参数)`` so that B and C reloading the same configuration
+    get the same hyperplanes. Python's ``hash()`` must not be used here: it is
+    salted per process (appendix B, item 1).
+    """
+    if not parts:
+        raise ValueError("at least one part is required")
+    token = "|".join(repr(part) for part in parts).encode("utf-8")
+    return int.from_bytes(hashlib.blake2b(token, digest_size=8).digest(), "big")
+
+
+def make_hyperplanes(dim: int, bands: int, rows: int, seed: int) -> np.ndarray:
+    """Contract A-1: the read-only ``(dim, bands * rows)`` hyperplane matrix."""
+    if int(dim) <= 0:
+        raise ValueError("dim must be positive")
+    return projection_matrix(int(dim), int(bands), int(rows), int(seed))
+
+
+def project(vectors, hyperplanes: np.ndarray) -> np.ndarray:
+    """Contract A-1: ``X @ W``; the raw projections feed multi-probe lookups."""
+    matrix = np.asarray(vectors, dtype=np.float64)
+    single = matrix.ndim == 1
+    if single:
+        matrix = matrix[None, :]
+    if matrix.ndim != 2:
+        raise ValueError(f"vectors must be 1-D or 2-D, got shape {matrix.shape}")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("vectors must be finite")
+    weights = np.asarray(hyperplanes)
+    if weights.ndim != 2 or weights.shape[0] != matrix.shape[1]:
+        raise ValueError(
+            f"hyperplane matrix must be ({matrix.shape[1]}, bands*rows), got {weights.shape}"
+        )
+    out = matrix @ weights
+    return out[0] if single else out
+
+
+def sign_batch(vectors, hyperplanes: np.ndarray, bands: int, rows: int) -> np.ndarray:
+    """Contract A-1: the ``(n, bands)`` int64 band code of every vector."""
+    if int(bands) <= 0 or int(rows) <= 0:
+        raise ValueError("bands and rows must be positive")
+    if int(np.asarray(hyperplanes).shape[1]) != int(bands) * int(rows):
+        raise ValueError("hyperplane width must equal bands * rows")
+    projections = project(vectors, hyperplanes)
+    if projections.ndim == 1:
+        projections = projections[None, :]
+    weights = (1 << np.arange(int(rows), dtype=np.int64))
+    bits = (projections >= 0.0).reshape(-1, int(bands), int(rows))
+    return (bits * weights).sum(axis=-1, dtype=np.int64)
 
 
 @dataclass(frozen=True)
@@ -122,19 +184,17 @@ class SimHash:
 
     def bits(self, vectors) -> np.ndarray:
         """Return the raw bits as a ``(n, bands * rows)`` boolean array."""
-        projections = self._as_matrix(vectors) @ self.matrix
-        return projections >= 0.0
+        return project(self._as_matrix(vectors), self.matrix) >= 0.0
 
     def band_codes(self, vectors) -> np.ndarray:
         """Return the ``(n, bands)`` integer code of every band."""
-        bits = self.bits(vectors).reshape(-1, int(self.bands), int(self.rows))
-        return (bits * self.weights).sum(axis=-1)
+        return sign_batch(self._as_matrix(vectors), self.matrix, int(self.bands), int(self.rows))
 
     def band_keys(self, vectors) -> np.ndarray:
         """Return the ``(n, bands)`` band keys ``(b << rows) | code``."""
-        codes = self.band_codes(vectors)
-        band_ids = np.arange(int(self.bands), dtype=np.int64) << int(self.rows)
-        return band_ids | codes
+        from .banding import band_keys as _band_keys
+
+        return _band_keys(self.band_codes(vectors), int(self.rows))
 
     def signature(self, vector) -> np.ndarray:
         """Return the ``(bands,)`` code array of a single vector."""
@@ -161,24 +221,13 @@ class SimHash:
     def probe_keys(self, vector, probes: int = 1) -> list[int]:
         """Return the query-side probe keys for one vector (handbook 7.4).
 
-        Each band contributes its own key plus one key per probe, obtained by
-        flipping the ``probes`` bits whose projection is closest to the
-        hyperplane, i.e. the bits most likely to flip for a near neighbour.
+        Delegates to :func:`lsh.multiprobe.probe_keys`, which is the A-2 contract.
         """
-        if not isinstance(probes, (int, np.integer)) or isinstance(probes, bool):
-            raise TypeError("probes must be an integer")
-        if not 0 <= probes <= int(self.rows):
-            raise ValueError(f"probes must be between 0 and {self.rows}")
+        from .multiprobe import probe_keys as _probe_keys
+
         matrix = self._as_matrix(vector)
         if matrix.shape[0] != 1:
             raise ValueError("probe_keys expects exactly one vector")
-        projections = (matrix @ self.matrix).reshape(int(self.bands), int(self.rows))
-        keys: list[int] = []
-        for band in range(int(self.bands)):
-            band_projection = projections[band]
-            code = int(((band_projection >= 0.0) * self.weights).sum())
-            base = (band << int(self.rows)) | code
-            keys.append(base)
-            for bit in np.argsort(np.abs(band_projection), kind="stable")[:probes]:
-                keys.append(base ^ (1 << int(bit)))
-        return keys
+        return _probe_keys(
+            project(matrix, self.matrix)[0], int(self.bands), int(self.rows), probes
+        )
