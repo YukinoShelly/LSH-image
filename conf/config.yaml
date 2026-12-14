@@ -8,10 +8,12 @@
 seed: 20240601
 
 paths:
-  data_root: "~/data"            # 打包数据、缩略图、档位清单
-  results_root: "~/results"      # 实验 CSV、真值、白化参数
-  features_dir: "~/data/features"
-  figures_dir: "~/figures"
+  # 支持 ${VAR:-默认值} 覆盖，换机器不用改本文件（docs/路径约定.md §5）：
+  #     export LSH_DATA_ROOT=/mnt/lsh && python -m experiments.e02_simhash_params --tier S
+  data_root: "${LSH_DATA_ROOT:-~/data}"             # 打包数据、缩略图、档位清单
+  results_root: "${LSH_RESULTS_ROOT:-~/results}"    # 实验 CSV、真值、白化参数
+  features_dir: "${LSH_FEATURES_DIR:-~/data/features}"
+  figures_dir: "${LSH_FIGURES_DIR:-~/figures}"
 
 # 档位：dataset 名字必须与 data/parquet/<dataset>/ 目录同名
 tier: S

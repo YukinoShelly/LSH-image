@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 import os
+import re
 
 __all__ = [
     "Config",
@@ -34,10 +35,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "conf" / "config.yaml"
 SPARK_CONFIG_PATH = PROJECT_ROOT / "conf" / "spark.yaml"
 
+# ``${NAME:-default}`` / ``${NAME-default}``.  ``os.path.expandvars`` handles
+# ``$NAME`` and ``${NAME}`` but leaves the ``:-`` form literal, so defaults are
+# resolved here first (see docs/路径约定.md §5).
+_DEFAULT_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?)-([^}]*)\}")
+
+
+def _replace_default(match: "re.Match[str]") -> str:
+    """Shell-style fallback: ``:-`` applies on unset *or empty*, ``-`` only on unset."""
+    name, colon, default = match.group(1), match.group(2), match.group(3)
+    current = os.environ.get(name)
+    if current is None or (colon and not current):
+        return default
+    return current
+
 
 def expand_path(value: str | Path) -> Path:
-    """Expand ``~`` and environment variables; used for every configured path."""
-    return Path(os.path.expandvars(os.path.expanduser(str(value))))
+    """Expand ``~``, environment variables and ``${VAR:-default}`` fallbacks.
+
+    Resolution order — defaults first, so that a default may itself contain
+    ``~`` or a variable, then ``$VAR`` / ``${VAR}``, then ``~``.  Nested
+    defaults (``${A:-${B}}``) are not supported.  With ``LSH_DATA_ROOT`` unset
+    and ``HOME=/home/male``::
+
+        expand_path("~/data")                   -> /home/male/data
+        expand_path("${LSH_DATA_ROOT:-~/data}") -> /home/male/data
+        expand_path("$HOME/data")               -> /home/male/data
+    """
+    text = _DEFAULT_PATTERN.sub(_replace_default, str(value))
+    text = os.path.expandvars(text)
+    return Path(os.path.expanduser(text))
 
 
 def _load_yaml(path: Path) -> dict:
