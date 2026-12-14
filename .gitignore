@@ -5,3 +5,13 @@ __pycache__/
 test-output/
 node_modules/
 *.log
+
+# 凭据与数据集，绝不入库
+kaggle.json
+.kaggle/
+data/
+
+# 结果：CSV 入库（手册第 10 节要求提交 CSV），大二进制与日志不入库
+results/**/*.npy
+results/**/*.npz
+results/**/*.log

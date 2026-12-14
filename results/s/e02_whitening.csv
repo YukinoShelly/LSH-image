@@ -1,0 +1,2 @@
+variant,model,input_dim,output_dim,train_rows,mAP,pos_recall@10,pos_recall@100,mean_cosine_before,mean_cosine_after,elapsed_s,finished_at
+dinov2_white256,dinov2,384,256,30607,0.8720,0.9303,0.9851,+0.0181,+0.0016,19.0,2026-12-14T08:43:45
