@@ -164,5 +164,51 @@ class DistributedWhiteningTests(unittest.TestCase):
             np.testing.assert_allclose(vector, row, atol=1e-5)
 
 
+class SklearnParityTests(unittest.TestCase):
+    """B-2 acceptance: agree with ``sklearn`` PCA(whiten=True) up to rotation/sign.
+
+    Whitened spaces are only defined up to an orthogonal transform, so the two
+    results cannot be compared elementwise. They *can* be compared through the
+    Gram matrix (pairwise cosines), which is invariant to that rotation.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from sklearn.decomposition import PCA
+        except ImportError:                       # pragma: no cover - optional
+            raise unittest.SkipTest("需要 scikit-learn 才能做白化对照")
+        cls.PCA = PCA
+
+    def test_gram_matrix_matches_sklearn(self):
+        data = synthetic_features(rows=400, dim=24, seed=11)
+        ours = fit(data, dim=12)
+        ours_z = transform(data, ours)
+        reference = self.PCA(n_components=12, whiten=True).fit_transform(
+            data.astype(np.float64)
+        )
+        reference_z = reference / np.linalg.norm(reference, axis=1, keepdims=True)
+        sample = slice(0, 150)
+        gram_ours = ours_z[sample] @ ours_z[sample].T
+        gram_ref = reference_z[sample] @ reference_z[sample].T
+        np.testing.assert_allclose(
+            gram_ours, gram_ref, atol=2e-3,
+            err_msg="白化结果应与 sklearn PCA(whiten=True) 在旋转/符号意义下一致",
+        )
+
+    def test_output_covariance_is_identity_like(self):
+        data = synthetic_features(rows=300, dim=20, seed=13)
+        whitened = transform(data, fit(data, dim=10))
+        covariance = np.cov(whitened, rowvar=False)
+        eigenvalues = np.linalg.eigvalsh(covariance)
+        # After the final L2 normalization the covariance is no longer exactly
+        # identity, and 300 samples over 10 dimensions is a noisy estimate, so
+        # only the order of magnitude is asserted here; the strict isotropy check
+        # lives in WhiteningFitTests on a larger sample.
+        self.assertLess(float(eigenvalues.max() / eigenvalues.min()), 2.5,
+                        "白化后各方向的方差应处于同一量级")
+
+
 if __name__ == "__main__":
     unittest.main()
+

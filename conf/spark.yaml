@@ -1,0 +1,29 @@
+# Spark 运行参数 —— 契约 B-1
+#
+# 本机实测（8 核 / 19.5 GB，1 Master + 2 Worker Standalone）：
+#   * executor 4g × 2 + driver 4g = 12 GB，留 7 GB 给系统；
+#     手册默认的 driver 6g + executor 5g × 2 = 16 GB 会超出物理内存。
+#   * Worker 侧容量写在 ~/spark/conf/spark-env.sh：
+#       SPARK_WORKER_CORES=4  SPARK_WORKER_MEMORY=5g  SPARK_WORKER_INSTANCES=2
+#
+# 一键切换：把 master 换成 "local[8]" 即可单机跑，逻辑不变。
+
+master: "spark://127.0.0.1:7077"
+local_master: "local[8]"
+app_name: "lsh-image"
+
+driver_memory: "4g"
+executor_memory: "4g"
+executor_cores: 4
+cores_max: 8
+
+# 手册 §3.3 要求留存 Stage/Shuffle 指标，E4/E5 的 CSV 从这里读
+event_log: true
+event_log_dir: "file:///tmp/spark-events"
+ui: true
+
+# 附录 B 第 1 条：Python 的字符串哈希逐进程随机化，必须固定
+python_hash_seed: 0
+
+serializer: "org.apache.spark.serializer.KryoSerializer"
+shuffle_partitions: 8

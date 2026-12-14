@@ -1,0 +1,52 @@
+# 全局配置 —— 契约 B-1（handbook v3.0 §14 B-1、§11）
+#
+# 规则：**所有随机量都从 seed 派生**（handbook §16.3），实验才可一键复现：
+#     python -m experiments.e02_simhash_params --tier S
+# 派生方式见 common/config.py 的 derive_seed()，它转调 lsh.simhash.derive_seed，
+# 保证 A 的单测、B 的 RDD、C 的 Flask 拿到同一套超平面。
+
+seed: 20240601
+
+paths:
+  data_root: "~/data"            # 打包数据、缩略图、档位清单
+  results_root: "~/results"      # 实验 CSV、真值、白化参数
+  features_dir: "~/data/features"
+  figures_dir: "~/figures"
+
+# 档位：dataset 名字必须与 data/parquet/<dataset>/ 目录同名
+tier: S
+tiers:
+  S: [holidays, caltech256]
+  M: [holidays, caltech256, mirflickr]
+  L: [holidays, caltech256, mirflickr, coco]
+
+feature:
+  model: dinov2                  # E1 的结论：mAP 0.8695，主特征
+  whiten_dim: 256                # 手册 6.2 的 D
+  train_datasets: [caltech256]   # 白化只在干扰图上学习，绝不能含 Holidays
+
+simhash:
+  bands: 128                     # b（E2 理论网格的可行点之一）
+  rows: 10                       # r
+  multiprobe_m: 2                # 多探针数，E2 扫 0/1/2
+  family: simhash                # 参与 seed 派生
+
+minhash:
+  hashes: 128                    # K
+  bands: 32
+  rows: 4
+  quant: 1000                    # Q，多重集展开的量化总质量
+  family: minhash
+
+mih:
+  segments: 8                    # 64 位切成 8 段，鸽笼保证 d_H <= 7
+
+index:
+  partitions: 8                  # n_parts，与查询端必须一致才能 co-partitioned join
+  bucket_cap: 0                  # 0 = 不截断；>0 = 截断大桶（E8 倾斜治理）
+  cache: true
+
+query:
+  topk: 100
+  chunk: 64                      # 每批查询数，控制 driver 内存
+  rerank: broadcast              # broadcast | join（E10 比较两者）

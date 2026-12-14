@@ -118,7 +118,7 @@ def main(argv=None) -> int:
                         result["pos_recall@100"], result["elapsed_seconds"],
                         notes="PCA whitening learned on interference only (B-2)"))
     else:
-        skipped.append(("+whitening", "缺少白化特征：python -m experiments.e01_whiten ..."))
+        skipped.append(("+whitening", "缺少白化特征：python -m features.whiten --spark"))
 
     multi = args.features / f"raw_dinov2_{tier.lower()}_multiscale.parquet"
     skipped.append(("+multi-scale",

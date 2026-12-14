@@ -35,7 +35,10 @@ __all__ = [
     "fit",
     "fit_spark",
     "l2_normalize",
+    "load_params",
     "mean_pairwise_cosine",
+    "save_params",
+    "save_white_parquet",
     "transform",
     "transform_rdd",
 ]
@@ -137,11 +140,195 @@ class Whitening:
     def load(cls, path) -> "Whitening":
         with np.load(Path(path)) as data:
             return cls(
-                mean=data["mean"],
-                projection=data["projection"],
+                mean=data["mean"] if "mean" in data.files else data["mu"],
+                projection=data["projection"] if "projection" in data.files else data["P"],
                 eigenvalues=data["eigenvalues"],
                 train_rows=int(data["train_rows"][0]),
             )
+
+
+# ---------------------------------------------------------------------------
+# Contract names (handbook v3.0, task B-2)
+# ---------------------------------------------------------------------------
+
+
+def save_params(path, whitening: Whitening, train_ids=None) -> Path:
+    """Write ``results/whiten_params.npz`` with ``mu`` and ``P`` (contract B-2).
+
+    The contract names the two arrays ``mu`` and ``P``; the eigenvalues and a
+    digest of the training ids ride along so a run can be audited without
+    re-reading the whole feature file.
+    """
+    import hashlib
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    digest = ""
+    if train_ids is not None:
+        values = np.asarray(train_ids, dtype=np.int64)
+        digest = hashlib.sha256(values.tobytes()).hexdigest()
+    np.savez(
+        target,
+        mu=whitening.mean,
+        P=whitening.projection,
+        eigenvalues=whitening.eigenvalues,
+        train_rows=np.array([whitening.train_rows], dtype=np.int64),
+        train_ids_sha256=np.array([digest]),
+    )
+    return target
+
+
+def load_params(path) -> Whitening:
+    """Read the ``mu``/``P`` pair written by :func:`save_params`."""
+    with np.load(Path(path)) as data:
+        return Whitening(
+            mean=data["mu"],
+            projection=data["P"],
+            eigenvalues=data["eigenvalues"],
+            train_rows=int(data["train_rows"][0]),
+        )
+
+
+def save_white_parquet(path, ids, matrix) -> dict:
+    """Write ``features/white_<model>_<tier>.parquet`` with ``id`` and ``vec``."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    schema = pa.schema([("id", pa.int64()), ("vec", pa.list_(pa.float32()))])
+    table = pa.Table.from_pylist(
+        [{"id": int(image_id), "vec": np.asarray(vector, dtype=np.float32).tolist()}
+         for image_id, vector in zip(ids, matrix)],
+        schema=schema,
+    )
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, target, compression="zstd")
+    return {"output": str(target), "rows": table.num_rows, "bytes": target.stat().st_size}
+
+
+def _read_image_meta(parquet_dirs) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read ``(id, src, group)`` from the packed shards without touching pixels."""
+    import pyarrow.parquet as pq
+
+    ids, sources, groups = [], [], []
+    for directory in parquet_dirs:
+        for shard in sorted(Path(directory).glob("part-*.parquet")):
+            table = pq.read_table(shard, columns=["id", "src", "group"])
+            ids.append(np.asarray(table.column("id").to_pylist(), dtype=np.int64))
+            sources.extend(table.column("src").to_pylist())
+            groups.append(np.asarray(table.column("group").to_pylist(), dtype=np.int32))
+    return np.concatenate(ids), np.asarray(sources), np.concatenate(groups)
+
+
+def build_white_features(config, model: str | None = None, tier: str | None = None,
+                         local: bool = True, spark_master: str | None = None) -> dict:
+    """B-2 pipeline: fit on interference, then whiten and store the whole library.
+
+    Steps, exactly as handbook 7.2 orders them: read the raw features, restrict
+    the training set to interference datasets (``group == -1``, never Holidays),
+    accumulate ``(n, sum(x), X^T X)`` per partition with ``treeReduce``, decompose
+    with ``eigh``, then broadcast ``mu``/``P`` and whiten every vector.
+
+    Writes the two contract artefacts:
+    ``results/whiten_params.npz`` (``mu``, ``P``) and
+    ``features/white_<model>_<tier>.parquet`` (``id``, ``vec``).
+    """
+    tier = (tier or config.tier).lower()
+    model = model or str(config.feature.get("model", "dinov2"))
+    dim = int(config.feature.get("whiten_dim", 256))
+    raw_path = config.features_dir / f"raw_{model}_{tier}.parquet"
+    if not raw_path.is_file():
+        raise SystemExit(f"缺少原始特征 {raw_path}（先跑 features.extract）")
+
+    import pyarrow.parquet as pq
+
+    table = pq.read_table(raw_path, columns=["id", "vec"])
+    ids = np.asarray(table.column("id").to_pylist(), dtype=np.int64)
+    matrix = np.asarray(table.column("vec").to_pylist(), dtype=np.float32)
+    meta_ids, sources, groups = _read_image_meta(config.parquet_dirs(tier))
+    lookup = {int(image_id): index for index, image_id in enumerate(meta_ids)}
+    order = np.array([lookup[int(image_id)] for image_id in ids], dtype=np.int64)
+    groups, sources = groups[order], sources[order]
+
+    train_datasets = set(config.feature.get("train_datasets", ["caltech256"]))
+    train_mask = (groups == -1) & np.isin(sources, list(train_datasets))
+    if not train_mask.any():
+        raise SystemExit(f"没有可用的干扰图（group=-1 且 src ∈ {sorted(train_datasets)}）")
+    train_ids, train_matrix = ids[train_mask], matrix[train_mask]
+    print(f"=== 白化 {model}（{matrix.shape[1]} 维 → {dim} 维）===")
+    print(f"  训练集: {train_mask.sum()} 张干扰图（{sorted(train_datasets)}），"
+          f"源分布 { {name: int((sources[train_mask] == name).sum()) for name in sorted(train_datasets)} }")
+
+    before = mean_pairwise_cosine(matrix)
+    if local:
+        fitted = fit(train_matrix, dim=dim)
+        print(f"  拟合方式: 单进程参考实现")
+    else:
+        from common.spark_session import create_context
+
+        context = create_context(config=config, local=False, master=spark_master,
+                                 app_name="whiten")
+        try:
+            pairs = context.parallelize(list(zip(train_ids.tolist(), train_matrix)), 
+                                        int(config.index.get("partitions", 8)))
+            fitted = fit_spark(context, pairs, dim=dim,
+                               partitions=int(config.index.get("partitions", 8)))
+        finally:
+            context.stop()
+        print(f"  拟合方式: Spark treeReduce（partitions={config.index.get('partitions', 8)}）")
+
+    whitened = transform(matrix, fitted)
+    after = mean_pairwise_cosine(whitened)
+    params_path = save_params(config.results_root / "whiten_params.npz", fitted, train_ids)
+    white_path = config.features_dir / f"white_{model}_{tier}.parquet"
+    info = save_white_parquet(white_path, ids, whitened)
+    summary = {
+        "model": model,
+        "tier": tier,
+        "input_dim": fitted.input_dim,
+        "output_dim": fitted.output_dim,
+        "train_rows": fitted.train_rows,
+        "train_datasets": sorted(train_datasets),
+        "mean_cosine_before": round(before, 6),
+        "mean_cosine_after": round(after, 6),
+        "params": str(params_path),
+        "white_features": {**info, "output": str(white_path)},
+        "fit": "single-process" if local else "spark-treeReduce",
+    }
+    (config.results_root / f"whiten_{model}_{tier}_report.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"  随机对平均余弦: {before:+.4f} → {after:+.4f}")
+    print(f"  参数: {params_path}（mu {fitted.mean.shape}, P {fitted.projection.shape}）")
+    print(f"  白化特征: {white_path}（{info['rows']} 行, {info['bytes'] / 1e6:.1f} MB）")
+    return summary
+
+
+def main(argv=None) -> int:
+    """CLI: ``python -m features.whiten --config conf/config.yaml [--spark]``."""
+    import argparse
+
+    from common.config import load_config
+
+    parser = argparse.ArgumentParser(description="分布式 PCA 白化（契约 B-2）")
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--tier", default=None)
+    parser.add_argument("--spark", dest="spark", action="store_true",
+                        help="用 Spark treeReduce 拟合（手册 7.2 要求的方式）")
+    parser.add_argument("--local", dest="spark", action="store_false")
+    parser.add_argument("--master", default=None)
+    parser.set_defaults(spark=False)
+    args = parser.parse_args(argv)
+
+    config = load_config(args.config) if args.config else load_config()
+    build_white_features(config, model=args.model, tier=args.tier,
+                         local=not args.spark, spark_master=args.master)
+    return 0
+
+
+
+
 
 
 def _eigen_transform(
@@ -293,3 +480,7 @@ def mean_pairwise_cosine(vectors, samples: int = 4000, seed: int = 0) -> float:
         raise ValueError("no distinct pairs could be sampled")
     normalized = l2_normalize(values)
     return float((normalized[left] * normalized[right]).sum(axis=1).mean())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
