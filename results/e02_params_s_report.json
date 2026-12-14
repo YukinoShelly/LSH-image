@@ -1,6 +1,6 @@
 {
   "tier": "S",
-  "ground_truth": "/home/male/results/s/gt_topk_s.npz",
+  "ground_truth": "/home/male/results/gt_topk_s.npz",
   "distribution": {
     "pos_samples": 991,
     "pos_mean": 0.7531780543785043,
@@ -22,5 +22,228 @@
     "threshold": 0.6155722066724582,
     "feasible": true
   },
-  "grid_size": 16
+  "grid_size": 16,
+  "comparison": [
+    {
+      "b": 128,
+      "r": 10,
+      "pred_recall": 0.9622343634121677,
+      "meas_recall": 0.95529,
+      "pred_cand_rate": 0.1256869512123941,
+      "meas_cand_rate": 0.126368,
+      "recall_rel_error": 0.007269377269905216,
+      "cand_rate_rel_error": 0.005389408612986789,
+      "within_10pct": true
+    },
+    {
+      "b": 64,
+      "r": 8,
+      "pred_recall": 0.9713507468832101,
+      "meas_recall": 0.961549,
+      "pred_cand_rate": 0.2288957375585039,
+      "meas_cand_rate": 0.229506,
+      "recall_rel_error": 0.010193705035531332,
+      "cand_rate_rel_error": 0.0026590260886255263,
+      "within_10pct": true
+    },
+    {
+      "b": 128,
+      "r": 8,
+      "pred_recall": 0.9915360307592213,
+      "meas_recall": 0.988306,
+      "pred_cand_rate": 0.4005302468958102,
+      "meas_cand_rate": 0.4017,
+      "recall_rel_error": 0.0032682496708724184,
+      "cand_rate_rel_error": 0.0029120067318641253,
+      "within_10pct": true
+    },
+    {
+      "b": 16,
+      "r": 14,
+      "pred_recall": 0.4918442604626596,
+      "meas_recall": 0.513636,
+      "pred_cand_rate": 0.0012446084475852175,
+      "meas_cand_rate": 0.001294,
+      "recall_rel_error": 0.042426425595831235,
+      "cand_rate_rel_error": 0.03816966956320132,
+      "within_10pct": true
+    },
+    {
+      "b": 32,
+      "r": 14,
+      "pred_recall": 0.6319211108372536,
+      "meas_recall": 0.644648,
+      "pred_cand_rate": 0.0024559550979835177,
+      "meas_cand_rate": 0.002492,
+      "recall_rel_error": 0.019742385243957085,
+      "cand_rate_rel_error": 0.014464246395057053,
+      "within_10pct": true
+    },
+    {
+      "b": 16,
+      "r": 12,
+      "pred_recall": 0.5954979367792474,
+      "meas_recall": 0.626628,
+      "pred_cand_rate": 0.004541672076692931,
+      "meas_cand_rate": 0.004615,
+      "recall_rel_error": 0.04967869808044408,
+      "cand_rate_rel_error": 0.01588904080326532,
+      "within_10pct": true
+    },
+    {
+      "b": 64,
+      "r": 14,
+      "pred_recall": 0.7499911577795831,
+      "meas_recall": 0.774607,
+      "pred_cand_rate": 0.0048428535405794434,
+      "meas_cand_rate": 0.004919,
+      "recall_rel_error": 0.03177849182929783,
+      "cand_rate_rel_error": 0.015480069001942735,
+      "within_10pct": true
+    },
+    {
+      "b": 32,
+      "r": 12,
+      "pred_recall": 0.7337122371229303,
+      "meas_recall": 0.732226,
+      "pred_cand_rate": 0.009001457850943797,
+      "meas_cand_rate": 0.008945,
+      "recall_rel_error": 0.002029751911199928,
+      "cand_rate_rel_error": 0.006311665840558682,
+      "within_10pct": true
+    },
+    {
+      "b": 128,
+      "r": 14,
+      "pred_recall": 0.8398544821700413,
+      "meas_recall": 0.853202,
+      "pred_cand_rate": 0.00953770771277283,
+      "meas_cand_rate": 0.009638,
+      "recall_rel_error": 0.015644030171001345,
+      "cand_rate_rel_error": 0.01040592314039956,
+      "within_10pct": true
+    },
+    {
+      "b": 16,
+      "r": 10,
+      "pred_recall": 0.7116033384462882,
+      "meas_recall": 0.728618,
+      "pred_cand_rate": 0.017027439940931186,
+      "meas_cand_rate": 0.017114,
+      "recall_rel_error": 0.023351964340315206,
+      "cand_rate_rel_error": 0.005057850827907866,
+      "within_10pct": true
+    },
+    {
+      "b": 64,
+      "r": 12,
+      "pred_recall": 0.8383659600152046,
+      "meas_recall": 0.846465,
+      "pred_cand_rate": 0.01778351601321467,
+      "meas_cand_rate": 0.017862,
+      "recall_rel_error": 0.009568074267448084,
+      "cand_rate_rel_error": 0.00439390811697054,
+      "within_10pct": true
+    },
+    {
+      "b": 32,
+      "r": 10,
+      "pred_recall": 0.8354503050690478,
+      "meas_recall": 0.844376,
+      "pred_cand_rate": 0.03359612268935591,
+      "meas_cand_rate": 0.033711,
+      "recall_rel_error": 0.010570758679725843,
+      "cand_rate_rel_error": 0.0034077099654144403,
+      "within_10pct": true
+    },
+    {
+      "b": 128,
+      "r": 12,
+      "pred_recall": 0.9094223161935892,
+      "meas_recall": 0.918135,
+      "pred_cand_rate": 0.03492589971462591,
+      "meas_cand_rate": 0.03506,
+      "recall_rel_error": 0.009489545444200342,
+      "cand_rate_rel_error": 0.003824879788194253,
+      "within_10pct": true
+    },
+    {
+      "b": 16,
+      "r": 8,
+      "pred_recall": 0.8306418872088288,
+      "meas_recall": 0.827266,
+      "pred_cand_rate": 0.06387118521035338,
+      "meas_cand_rate": 0.064092,
+      "recall_rel_error": 0.004080775964235041,
+      "cand_rate_rel_error": 0.0034452785003840063,
+      "within_10pct": true
+    },
+    {
+      "b": 64,
+      "r": 10,
+      "pred_recall": 0.9161445121402199,
+      "meas_recall": 0.915448,
+      "pred_cand_rate": 0.06561009568647566,
+      "meas_cand_rate": 0.065648,
+      "recall_rel_error": 0.0007608429317883901,
+      "cand_rate_rel_error": 0.0005773871789595534,
+      "within_10pct": true
+    },
+    {
+      "b": 32,
+      "r": 8,
+      "pred_recall": 0.9236327926032839,
+      "meas_recall": 0.928787,
+      "pred_cand_rate": 0.1229780335494175,
+      "meas_cand_rate": 0.124015,
+      "recall_rel_error": 0.005549396575012491,
+      "cand_rate_rel_error": 0.00836162117955491,
+      "within_10pct": true
+    }
+  ],
+  "within_10pct": 16,
+  "probes": [
+    {
+      "b": 128,
+      "r": 10,
+      "m": 1,
+      "recall": 0.980762,
+      "cand_rate": 0.233053
+    },
+    {
+      "b": 128,
+      "r": 10,
+      "m": 2,
+      "recall": 0.984762,
+      "cand_rate": 0.324543
+    },
+    {
+      "b": 64,
+      "r": 8,
+      "m": 1,
+      "recall": 0.985044,
+      "cand_rate": 0.401919
+    },
+    {
+      "b": 64,
+      "r": 8,
+      "m": 2,
+      "recall": 0.991933,
+      "cand_rate": 0.533186
+    },
+    {
+      "b": 128,
+      "r": 8,
+      "m": 1,
+      "recall": 0.997,
+      "cand_rate": 0.633014
+    },
+    {
+      "b": 128,
+      "r": 8,
+      "m": 2,
+      "recall": 0.999,
+      "cand_rate": 0.771367
+    }
+  ]
 }
