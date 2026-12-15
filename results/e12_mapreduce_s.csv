@@ -1,0 +1,3 @@
+exp,engine,tier,algo,input_pairs,input_mb,parallelism,repeats,median_s,min_s,max_s,shuffle_write_bytes,shuffle_read_bytes,reduce_shuffle_bytes,map_output_bytes,hdfs_read_bytes,hdfs_write_bytes,tasks,cpu_ms,gc_ms,spilled_records,buckets,notes
+e12,spark,S,simhash,4108544,62.25,8,2,10.57,9.79,11.36,24672010,24672010,,,,,16,,,,131072,"samples=[11.36, 9.79]; input=local file:// /home/male/results/e12_input; cost_source=rest; buckets_match_mr=True"
+e12,mapreduce,S,simhash,4108544,62.25,8,1,39.2,39.2,39.2,,,73953888,65736704,62255392,37783290,10,65200,,12325632,131072,hadoop=/usr/local/hadoop-1.2.1; jar=band-index.jar; reducers=2; map_tasks=8; reduce_tasks=2; wall_s=41.1; input=hdfs /e12/input; map_input_records=4108544; reduce_groups=131072; buckets_written=131072
