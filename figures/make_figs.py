@@ -346,7 +346,55 @@ def fig_e11(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11)
+def fig_e05(results: Path, out: Path) -> list[Path]:
+    """E5: speedup and parallel efficiency against the partition count.
+
+    The x axis is the partition count, which is what makes the flat part of the
+    curve interpretable: below ``workers x cores-per-worker`` partitions there are
+    not enough tasks to fill the second worker, so efficiency collapses even
+    though the partition count is the only thing that changed.
+    """
+    rows: list[dict] = []
+    for path in gather("e05_parallelism_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("partitions"))
+    if not rows:
+        print("  跳过 fig_e05：还没有 e05_parallelism_*.csv（先跑 experiments.e05_parallelism）")
+        return []
+
+    workers_seen = sorted({int(row["workers"]) for row in rows})
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    for workers in workers_seen:
+        subset = sorted((row for row in rows if int(row["workers"]) == workers),
+                        key=lambda row: int(row["partitions"]))
+        partitions = [int(row["partitions"]) for row in subset]
+        axes[0].plot(partitions, [float(row["speedup"]) for row in subset],
+                     marker="o", label=f"{workers} worker(s)")
+        axes[1].plot(partitions, [float(row["efficiency"]) for row in subset],
+                     marker="o", label=f"{workers} worker(s)")
+
+    axes[0].axhline(1.0, color="#bbbbbb", linestyle=":", linewidth=1.0)
+    axes[0].set_xscale("log", base=2)
+    axes[0].set_xlabel("partitions")
+    axes[0].set_ylabel("speedup  T_1 / T_p")
+    axes[0].set_title("E5 speedup vs partitions", fontsize=9)
+    axes[0].legend(fontsize=7)
+
+    axes[1].axhline(1.0, color="#bbbbbb", linestyle=":", linewidth=1.0)
+    axes[1].set_xscale("log", base=2)
+    axes[1].set_xlabel("partitions")
+    axes[1].set_ylabel("efficiency  T_1 / (p * T_p)")
+    axes[1].set_title("E5 parallel efficiency", fontsize=9)
+    axes[1].set_ylim(0, 1.1)
+    axes[1].legend(fontsize=7)
+
+    target = out / "fig_e05_parallelism.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05)
 
 
 def main(argv=None) -> int:

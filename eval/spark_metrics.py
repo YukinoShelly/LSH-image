@@ -89,6 +89,7 @@ __all__ = [
     "UNIFIED_FIELDS",
     "application_costs",
     "collect_stage_metrics",
+    "executor_count",
     "format_bytes",
     "read_event_log_costs",
     "stage_table",
@@ -506,11 +507,21 @@ def stage_table(sc=None, *, url: str | None = None, app_id: str | None = None,
     return rows
 
 
+def executor_count(sc=None, *, url: str | None = None, app_id: str | None = None,
+                   timeout: float = 10.0) -> int:
+    """How many executors the application actually got, driver excluded.
+
+    E5 asks Spark for one or two workers by capping ``spark.cores.max``; this is
+    how the experiment confirms it got what it asked for instead of assuming it.
+    """
+    recorder = StageRecorder(sc, url=url, app_id=app_id, timeout=timeout)
+    executors = recorder._get(f"/api/v1/applications/{recorder.app_id}/executors") or []
+    return len([entry for entry in executors if str(entry.get("id")) != "driver"])
+
+
 # ---------------------------------------------------------------------------
 # event log (the post-mortem path)
 # ---------------------------------------------------------------------------
-
-
 def _event_log_file(app_id: str, directory: Path) -> Path | None:
     candidate = Path(directory) / app_id
     if candidate.is_file():
