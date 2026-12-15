@@ -394,7 +394,65 @@ def fig_e05(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05)
+def fig_e04(results: Path, out: Path) -> list[Path]:
+    """E4: runtime and shuffle bytes against scale, on log-log axes.
+
+    Both panels carry a reference line through the smallest point with slope 1,
+    because the question E4 asks is not "does cost grow" but "does it grow
+    *linearly*".  A curve above the line means superlinear cost, below means
+    fixed overhead is being amortised.  The real S point and the synthetic points
+    are drawn with different markers: they are not the same data, and the whole
+    reason the real point is kept is to show whether they agree.
+    """
+    rows: list[dict] = []
+    for path in gather("e04_scale_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("records"))
+    if not rows:
+        print("  跳过 fig_e04：还没有 e04_scale_*.csv（先跑 experiments.e04_scale）")
+        return []
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    for source, marker in (("real", "o"), ("synth", "^")):
+        subset = sorted((row for row in rows if row["source"] == source),
+                        key=lambda row: int(row["records"]))
+        if not subset:
+            continue
+        records = [int(row["records"]) for row in subset]
+        axes[0].plot(records, [float(row["median_s"]) for row in subset],
+                     marker=marker, label=f"{source} (runtime)")
+        axes[1].plot(records, [float(row["shuffle_write_bytes"]) / 1048576 for row in subset],
+                     marker=marker, label=f"{source} (shuffle write)")
+
+    base = min(rows, key=lambda row: int(row["records"]))
+    base_records = int(base["records"])
+    span = [base_records, max(int(row["records"]) for row in rows) * 1.15]
+    slope_seconds = float(base["median_s"]) / base_records
+    axes[0].plot(span, [value * slope_seconds for value in span],
+                 linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
+    base_bytes = float(base["shuffle_write_bytes"]) / 1048576
+    axes[1].plot(span, [value * base_bytes / base_records for value in span],
+                 linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
+
+    axes[0].set_xlabel("records (log)")
+    axes[0].set_ylabel("index build, median seconds (log)")
+    axes[0].set_title("E4 runtime vs scale", fontsize=9)
+    axes[0].legend(fontsize=6)
+
+    axes[1].set_xlabel("records (log)")
+    axes[1].set_ylabel("shuffle write, MB (log)")
+    axes[1].set_title("E4 shuffle bytes vs scale", fontsize=9)
+    axes[1].legend(fontsize=6)
+
+    target = out / "fig_e04_scale.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05, fig_e04)
 
 
 def main(argv=None) -> int:
