@@ -360,6 +360,47 @@ class StageRecorderTest(unittest.TestCase):
         self.assertIsNotNone(cost["stage_time_s"], "本地墙钟仍然可测")
         self.assertTrue(any("REST" in note for note in cost["notes"]))
 
+    def test_a_startup_race_is_retried_instead_of_blanking_the_columns(self):
+        """全新 SparkContext 的第一次基线快照可能撞上 UI 还没就绪。
+
+        E10 的第一个点在两次运行里都因此变成 ``cost_source=None``：时间还在，但
+        Shuffle 字节与 task 数全空。重试把这处竞态变成一次正常测量。
+        """
+        seen = {"stages": 0}
+
+        def fetch(url, timeout):
+            if url.endswith("/api/v1/applications"):
+                return [{"id": "app-TEST"}]
+            seen["stages"] += 1
+            if seen["stages"] <= 2:                # first baseline attempt fails twice
+                raise urllib.error.URLError("Connection refused")
+            return [stage(0, write=10 * seen["stages"])]
+
+        recorder = StageRecorder(None, url="http://fake", app_id="app-TEST",
+                                 snapshot_attempts=3, snapshot_delay=0.01)
+        with mock.patch.object(spark_metrics, "_fetch_json", fetch):
+            baseline = recorder.start()
+            cost = recorder.finish()
+        self.assertIsNotNone(baseline, "重试后基线应当取到")
+        self.assertEqual(cost["source"], "rest")
+        self.assertEqual(cost["shuffle_write_bytes"], 10, "取到的是两次快照的差值")
+        self.assertEqual(cost["notes"], [])
+        self.assertEqual(seen["stages"], 4, "两次失败 + 一次成功 + finish 一次")
+
+    def test_the_retry_gives_up_and_degrades(self):
+        def fetch(url, timeout):
+            if url.endswith("/api/v1/applications"):
+                return [{"id": "app-TEST"}]
+            raise urllib.error.URLError("Connection refused")
+
+        recorder = StageRecorder(None, url="http://fake", app_id="app-TEST",
+                                 snapshot_attempts=2, snapshot_delay=0.01)
+        with mock.patch.object(spark_metrics, "_fetch_json", fetch):
+            self.assertIsNone(recorder.start())
+            cost = recorder.finish()
+        self.assertIsNone(cost["source"])
+        self.assertIsNone(cost["shuffle_write_bytes"])
+
 
 class UnifiedCsvTest(unittest.TestCase):
     def test_writes_the_contract_header_with_lf(self):

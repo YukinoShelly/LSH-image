@@ -452,7 +452,87 @@ def fig_e04(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05, fig_e04)
+def fig_e10(results: Path, out: Path) -> list[Path]:
+    """E10: rerank cost of the two modes against the library size.
+
+    The left panel is the cost itself (median seconds per mode, log x because the
+    ladder is 32k..160k); the right panel is the ratio ``broadcast / join`` with the
+    y=1 line drawn in -- where the curve crosses 1 is the crossover the handbook
+    asks E10 for.  Real and synthetic points are drawn with different markers so a
+    reader can see whether the synthetic ladder is representative.
+    """
+    rows: list[dict] = []
+    for path in gather("e10_rerank_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("rerank"))
+    if not rows:
+        print("  跳过 fig_e10：还没有 e10_rerank_*.csv（先跑 experiments.e10_rerank_mode）")
+        return []
+
+    pairs: dict[tuple, dict] = {}
+    for row in rows:
+        # Grouped by (source, partitions): the @P32 point shares its record count
+        # with synth-160k and is only distinguishable by its partition count.
+        key = (row["source"], int(row.get("partitions") or 0))
+        pairs.setdefault(key, {})[row["rerank"]] = row
+    points = []
+    for (source, partitions), modes in pairs.items():
+        if "broadcast" not in modes or "join" not in modes:
+            continue
+        points.append({
+            "source": source,
+            "partitions": partitions,
+            "label": modes["broadcast"]["label"],
+            "records": int(modes["broadcast"]["records"]),
+            "broadcast": float(modes["broadcast"]["median_s"]),
+            "join": float(modes["join"]["median_s"]),
+        })
+    if not points:
+        print("  跳过 fig_e10：csv 里没有成对的 broadcast / join 行")
+        return []
+    points.sort(key=lambda item: item["records"])
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    base_partitions = min(point["partitions"] for point in points)
+    groups = [("real", base_partitions, "o", "real"),
+              ("synth", base_partitions, "s", f"synth P={base_partitions}")]
+    for source, partitions in sorted({(p["source"], p["partitions"]) for p in points}):
+        if partitions == base_partitions:
+            continue
+        groups.append((source, partitions, "^", f"{source} P={partitions}"))
+    for source, partitions, marker, name in groups:
+        subset = [p for p in points if p["source"] == source and p["partitions"] == partitions]
+        if not subset:
+            continue
+        axes[0].plot([p["records"] for p in subset], [p["broadcast"] for p in subset],
+                     marker=marker, label=f"{name} · broadcast")
+        axes[0].plot([p["records"] for p in subset], [p["join"] for p in subset],
+                     marker=marker, linestyle="--", label=f"{name} · join")
+        ratios = [p["broadcast"] / p["join"] if p["join"] else None for p in subset]
+        axes[1].plot([p["records"] for p in subset], ratios, marker=marker, label=name)
+
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    axes[0].set_xlabel("library records (log)")
+    axes[0].set_ylabel("rerank stage, median seconds (log)")
+    axes[0].set_title("E10 rerank cost: broadcast vs join", fontsize=9)
+    axes[0].legend(fontsize=6)
+
+    axes[1].axhline(1.0, linestyle="-", color="#888888", linewidth=1.0)
+    axes[1].set_xscale("log")
+    axes[1].set_xlabel("library records (log)")
+    axes[1].set_ylabel("broadcast / join  (<1 means join is faster)")
+    axes[1].set_title("E10 crossover: broadcast loses at P=32", fontsize=9)
+    axes[1].legend(fontsize=6)
+
+    target = out / "fig_e10_rerank.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05,
+            fig_e04, fig_e10)
 
 
 def main(argv=None) -> int:

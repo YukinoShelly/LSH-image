@@ -302,13 +302,16 @@ class StageRecorder:
 
     def __init__(self, sc=None, *, url: str | None = None, app_id: str | None = None,
                  timeout: float = 10.0, event_log_dir: Path | str | None = None,
-                 allow_app_wide: bool = False):
+                 allow_app_wide: bool = False,
+                 snapshot_attempts: int = 3, snapshot_delay: float = 0.3):
         self._sc = sc
         self._url = url.rstrip("/") if url else None
         self._app_id = app_id
         self._timeout = timeout
         self._event_log_dir = event_log_dir
         self._allow_app_wide = allow_app_wide
+        self._snapshot_attempts = max(1, int(snapshot_attempts))
+        self._snapshot_delay = float(snapshot_delay)
         self._resolved_base: str | None = None
         self._baseline: StageMetrics | None = None
         self._started_at: float | None = None
@@ -386,6 +389,26 @@ class StageRecorder:
         stages = self._get(f"/api/v1/applications/{self.app_id}/stages")
         return StageMetrics.from_stages(stages or [])
 
+    def _snapshot(self) -> StageMetrics:
+        """``snapshot()`` with a short retry.
+
+        Right after a fresh SparkContext the UI answers ``/applications`` before it
+        serves ``/applications/<id>/stages``, so the very first baseline of an
+        experiment can fail while every later one works.  That race cost E10 the
+        cost columns of its first point (``cost_source=None``), which is a hole in a
+        CSV that nobody would notice later.  Three quick attempts turn the race
+        into a measurement; a genuinely unreachable UI still fails after them.
+        """
+        last: SparkMetricsUnavailable | None = None
+        for attempt in range(self._snapshot_attempts):
+            try:
+                return self.snapshot()
+            except SparkMetricsUnavailable as exc:
+                last = exc
+                if attempt + 1 < self._snapshot_attempts:
+                    time.sleep(self._snapshot_delay)
+        raise last if last is not None else SparkMetricsUnavailable("snapshot failed")
+
     def available(self) -> bool:
         try:
             self._base()
@@ -400,7 +423,7 @@ class StageRecorder:
         self._baseline = None
         self._notes = []
         try:
-            self._baseline = self.snapshot()
+            self._baseline = self._snapshot()
             self._last_source = "rest"
         except SparkMetricsUnavailable as exc:
             self._last_source = None
@@ -442,7 +465,7 @@ class StageRecorder:
         if self._baseline is None:
             return None
         try:
-            return self.snapshot() - self._baseline
+            return self._snapshot() - self._baseline
         except SparkMetricsUnavailable as exc:
             self._notes.append(f"REST 结束快照失败: {exc}")
             return None
