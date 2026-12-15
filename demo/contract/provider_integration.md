@@ -35,6 +35,22 @@ NODE_PATH="$PWD/test-output/browser-deps/node_modules" BROWSER_EXECUTABLE=/usr/b
 
 脚本记录浏览器实际发出的 POST、返回的 JSON、页面显示顺序和两张截图。只实现 `search()` 的提供者即可替换，样例列表、媒体、去重和实验仍从独立目录读取。[测试提供者](../../tests/serve_test_provider.py) · [浏览器复验脚本](../../tests/browser_provider_smoke.cjs)
 
+## 接入真实的 LSH 检索器（C-5）
+
+真实的检索器已经在仓库里：`demo/providers/lsh.py` 的 `LSHSearchProvider` 实现同一个 `search()`，返回 `status="ready"`、`source="lsh"` 与真实余弦分数。它只读一个导出目录，所以先导出一次：
+
+```bash
+python -m demo.export_index --algo simhash --tier S
+```
+
+导出目录（默认 `~/results/demo_index_simhash_s/`，见 [路径约定](../../docs/路径约定.md) §7）含 `index.npz`（超平面 `W`、白化 `mu`/`P`、库特征与 id）、`buckets.sqlite`（桶表与 `id → 缩略图`）和 `meta.json`（`version`、参数、计数）。然后用启动参数切换提供者：
+
+```bash
+python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s
+```
+
+不传 `--provider` 时仍是 `FixtureSearchProvider`，页面、HTTP 字段与错误码都不变；`--provider lsh` 只是把 `create_app` 的两个注入点换成真实实现。库内图片的缩略图走同一条媒体路由（`/media/lsh/<id>.jpg`），由导出的映射解析，因此换提供者不需要改动 `/api/examples`、`/api/duplicates` 或 `demo/media`。`--probes` 是手册 7.4 的多探针 `m`，只增加每次查询的桶查找次数。`tests/test_lsh_provider.py` 用一个小索引检查服务与离线 `query_batch` 的结果一致。
+
 ## 去重与实验视图
 
 - `GET /api/duplicates` 读取目录里的 `duplicate_pair`。默认图对是 `ref-02` 和其裁剪调色变体 `ref-05`，`source` 为 `fixture`，两张图片通过返回的 `/media/` URL 访问。`hamming_distance` 和 `threshold` 的 `null` 表示尚未计算。

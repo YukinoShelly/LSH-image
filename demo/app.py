@@ -157,14 +157,40 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
     return app
 
 
+def build_app(provider: str = "fixture", index_dir: Path | None = None, probes: int = 0) -> Flask:
+    """Build the app for one provider name (handbook C-5: ``fixture|lsh``).
+
+    ``fixture`` is the default and is exactly ``create_app()``. ``lsh`` additionally
+    serves the exported library thumbnails, so it passes its own catalog. Both
+    are ordinary ``create_app`` calls; the routes, the request parsing and the
+    page are shared.
+    """
+    if provider == "fixture":
+        return create_app()
+    if provider != "lsh":
+        raise SystemExit(f"未知检索提供者 {provider!r}，可选 fixture / lsh")
+    if index_dir is None:
+        raise SystemExit("--provider lsh 需要 --index-dir（先跑 python -m demo.export_index）")
+    from .providers.lsh import build_lsh_provider
+
+    lsh_provider, catalog = build_lsh_provider(index_dir, probes=probes)
+    return create_app(provider=lsh_provider, catalog=catalog)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="本地图像检索演示服务")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--provider", default="fixture", choices=("fixture", "lsh"),
+                        help="fixture=仓库内固定样例（默认），lsh=导出的真实 SimHash 索引")
+    parser.add_argument("--index-dir", type=Path, default=None,
+                        help="C-5 导出目录（demo.export_index 的输出）")
+    parser.add_argument("--probes", type=int, default=0, help="多探针 m（仅 --provider lsh）")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    create_app().run(host=args.host, port=args.port, debug=False, use_reloader=False)
+    build_app(args.provider, args.index_dir, args.probes).run(
+        host=args.host, port=args.port, debug=False, use_reloader=False)
 
 
 if __name__ == "__main__":

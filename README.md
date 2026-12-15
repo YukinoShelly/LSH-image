@@ -4,7 +4,7 @@
 
 一个本地运行的图像检索演示，支持上传图片、按样例检索、切换返回张数和对照近重复图像。Flask 在同一地址提供页面、JSON API 和图片资源。
 
-默认检索器通过 SHA-256 识别内置查询图。`query-hit.png` 对应六张有序结果，`query-empty.png` 对应空结果。其他合法图片会显示“真实检索算法待接入”——真实 LSH 检索器（C-5）要等索引产出后才能接入。
+默认检索器通过 SHA-256 识别内置查询图。`query-hit.png` 对应六张有序结果，`query-empty.png` 对应空结果。其他合法图片会显示“真实检索算法待接入”。真实的 SimHash 检索器（C-5）已经就位：先用 `python -m demo.export_index` 导出索引，再用 `--provider lsh --index-dir <导出目录>` 启动，同一个页面就会返回真实 Top-k 与真实余弦分数。
 
 ## 项目状态
 
@@ -13,9 +13,9 @@
 | 分支 | 成员 | 负责内容 | 状态 |
 | --- | --- | --- | --- |
 | `main` | — | 演示骨架、开发手册 v3.0 | 基线 |
-| `feat/algo-eval` | A | `lsh/` 三族纯函数、`eval/` 指标与暴力真值、E2 参数理论与实测 | 待合入 |
-| `feat/spark-pipeline` | B | `conf/`、`common/`、分布式白化、Spark 运行参数、`pipeline/` | 待合入 |
-| `feat/data-feature-demo` | C | `data_prep/` 数据打包、`features/` 特征提取与 pHash、`figures/` 图表、E1 | 待合入 |
+| `feat/spark-pipeline` | B，以及 A/C 已交付的实现 | `conf/`、`common/`、`pipeline/`（B-3/B-4/B-5/B-6）、`eval/spark_metrics.py`、`data_prep/`、`features/`、`figures/`、`demo/export_index.py` 与 `demo/providers/lsh.py`（C-5） | 可提 PR：B 四条门槛全部达成，C 的最后一条门槛（C-5）也已达成 |
+| `feat/algo-eval` | A | 手册 §18 为 A 规划的 `lsh/`、`eval/`、E2/E3 | 分支尚未在远端创建；A 已交付的实现目前在 `feat/spark-pipeline` |
+| `feat/data-feature-demo` | C | 手册 §18 为 C 规划的数据、特征、图表、E1 | 分支尚未在远端创建；C 已交付的实现目前在 `feat/spark-pipeline` |
 | `feat/dpp` | — | **已废弃**：按手册 v2.0 完成的一次性原型 | 存档，不合入 |
 
 `feat/dpp` 是 v2.0 时期的原型（LSH 算法原型、数据打包、特征提取、E1、白化），内容已被上面三条分支按 v3.0 契约重写取代。该分支仅为查阅保留，对应提交另有标签 `archive/v2-prototype`；**不要基于它开发，也不要合并进 `main`**。手册 v2.0 已从 `main` 删除。
@@ -31,9 +31,11 @@
 
 暴力真值已用 `faiss.IndexFlatIP` 交叉验证（Top-100 重合度 1.0000）；手写 pHash 与 `imagehash.phash` 逐位一致（512/512）。参数网格显示单一 `(b, r)` 无法同时满足召回 ≥ 0.95 与候选率 ≤ 5%，多探针必要——详见 [项目现状与待实现功能](docs/项目现状与待实现功能.md)。
 
+端到端与分布式部分也已实测：SimHash (b=128, r=10) 的 mAP 损失 ≤ 0.01（8/9 组配置达标）；`--provider lsh` 的服务路径在 500 个 Holidays 查询上取得 mAP@100 **0.8627**，与离线 E3 的 0.8618 相差 +0.0009；E4/E5/E8/E11 各自给出规模、并行度、倾斜治理与连通分量的实测 CSV。
+
 ### 尚未实现
 
-`pipeline/` 的 B-5 近重复、B-6 连通分量，`eval/spark_metrics.py`，合成特征，真实检索器接入，演示实验看板，以及 E4–E13 的实测部分（B-3 建索引、B-4 批量查询、E1/E2/E3 已完成）。M/L 档缺 MIRFLICKR 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
+演示实验看板与去重接口读真实结果（C-6）、E10 重排模式对比、E12 MapReduce 对照、A 侧的 E6/E9/E13，以及报告章节（B 的「分布式设计」、A-9、C-9）。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
 
 ## 本地运行
 
@@ -47,6 +49,13 @@ python -m demo.app --host 127.0.0.1 --port 5000
 ```
 
 打开[检索首页](http://127.0.0.1:5000/)，点击“一键试搜样例”，也可以上传[同一张查询图](demo/media/query-hit.png)。两种输入的首张结果均为 `ref-02`。进入近重复视图可在同一画框查看原图与裁剪调色后的变体。
+
+接入真实索引（Holidays + Caltech-256 的 S 档，需要 `~/data` 与 `~/results` 下的离线产物），在同一个页面得到真实 Top-k：
+
+```bash
+python -m demo.export_index --algo simhash --tier S     # 约 6 秒，导出到 ~/results/demo_index_simhash_s
+python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s
+```
 
 ## 接口
 

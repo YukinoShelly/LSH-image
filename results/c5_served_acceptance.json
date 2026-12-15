@@ -1,0 +1,21 @@
+{
+  "service": {
+    "queries": 500,
+    "mAP@100": 0.8627288070735047,
+    "mean_candidates": 4056.166,
+    "cand_rate": 0.12636818493364074,
+    "empty_results": 0
+  },
+  "offline_e03_row": {
+    "b": "128",
+    "r": "10",
+    "m": "0",
+    "lsh_map": "0.8618",
+    "cand_rate": "0.1263",
+    "recall_at_100": "0.6274",
+    "seed": "913909073725024845"
+  },
+  "index_version": "simhash-b128-r10-dinov2-s-n32098-68143983",
+  "seconds": 88.76,
+  "ms_per_query": 177.5
+}
