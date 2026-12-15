@@ -18,3 +18,7 @@ results/**/*.log
 # B-5 的边与候选对是 Spark 目录式 parquet 输出（动辄几十万行），按
 # docs/路径约定.md §4 留在 {results_root}，只有计数进 CSV/JSON
 results/**/*.parquet
+
+# E12 MapReduce 构建产物（由 experiments/mapreduce/build.sh 生成）
+experiments/mapreduce/band-index.jar
+experiments/mapreduce/classes/
