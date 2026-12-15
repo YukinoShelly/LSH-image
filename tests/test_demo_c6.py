@@ -622,5 +622,71 @@ class ChartSelectionTest(unittest.TestCase):
         self.assertIn("e05_cpu_probe", {run["run_id"] for run in runs})
 
 
+class ChartAxisTest(unittest.TestCase):
+    """Two families swept on different grids must not share one category axis.
+
+    E11's simhash rows sit at τ 0.75/0.80/0.85/0.90 and the pHash-MIH rows at
+    0.875/0.90625/0.9375 -- **no threshold in common**.  Plotting both on the union
+    category axis wrote a ``null`` for every empty slot, so ECharts broke each line
+    into pieces and the chart looked like it had missing measurements.  The series
+    now carry their own ``[x, y]`` pairs on a value axis; these checks pin both the
+    data fact and the drawing rule.
+    """
+
+    def rows(self, name):
+        with (ROOT / "results" / name).open(encoding="utf-8", newline="") as handle:
+            return list(csv.DictReader(handle))
+
+    def script(self):
+        return (ROOT / "demo/static/js/app.js").read_text(encoding="utf-8")
+
+    def test_the_two_families_have_disjoint_threshold_grids(self):
+        grids: dict[str, set[str]] = {}
+        for row in self.rows("e11_cc_s.csv"):
+            grids.setdefault(row["algo"], set()).add(row["threshold"])
+        self.assertEqual(sorted(grids), ["mih", "simhash"])
+        self.assertTrue(all(grids.values()))
+        shared = set.intersection(*grids.values())
+        self.assertEqual(shared, set(),
+                         "两族的 τ 网格不相交：共用分类轴必然产生空档，必须按各自点对画")
+
+    def test_e2_measured_grid_is_fully_covered_by_the_theory_grid(self):
+        """E2 can keep a category axis:实测的 (b,r) 与理论网格一一对上，没有空档。"""
+        measured = {(row["b"], row["r"]) for row in self.rows("e02_measured_s.csv")
+                    if row["m"] == "0"}
+        theory = {(row["b"], row["r"]) for row in self.rows("params_grid_s.csv")}
+        self.assertTrue(measured)
+        self.assertEqual(measured - theory, set(), "实测有、理论没有的 (b,r) 会画成空点")
+        self.assertEqual(theory - measured, set())
+
+    def test_every_e5_group_covers_the_same_partitions(self):
+        groups: dict[str, set[str]] = {}
+        for row in self.rows("e05_parallelism_s.csv"):
+            groups.setdefault(f"{row['algo']}·{row['workers']}w", set()).add(row["partitions"])
+        self.assertTrue(groups)
+        first = next(iter(groups.values()))
+        for name, partitions in groups.items():
+            with self.subTest(group=name):
+                self.assertEqual(partitions, first)
+
+    def test_threshold_and_partition_charts_use_per_series_points(self):
+        script = self.script()
+        self.assertIn("function pointsOf(", script)
+        self.assertEqual(script.count('pointsOf(groupRows, "'), 4,
+                         "E5 的加速比/效率与 E11 的纯度/轮数，共 4 条线按各自点对画")
+        self.assertGreaterEqual(script.count('xAxis: { type: "value"'), 2,
+                                "E5 与 E11 必须是数值轴")
+        self.assertNotIn("connectNulls", script,
+                         "不能靠 connectNulls 把空档接起来掩盖网格不一致")
+        for stale in ("byThreshold", "byPartition"):
+            self.assertNotIn(stale, script, f"{stale} 是共享分类轴的遗迹，必须移除")
+
+    def test_e11_series_are_built_from_each_family_rows(self):
+        script = self.script()
+        for field in ("purity_multi", "iterations"):
+            self.assertIn(f'pointsOf(groupRows, "threshold", "{field}")', script)
+        self.assertIn('xAxis: { type: "value", name: "相似度阈值 τ"', script)
+
+
 if __name__ == "__main__":
     unittest.main()

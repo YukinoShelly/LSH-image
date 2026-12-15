@@ -716,6 +716,22 @@
     };
   }
 
+  // 数值 x 轴的折线：每个系列只带自己的 [x, y] 点对。
+  // 不能把多组点塞进一条共享分类轴：两个族扫的网格不同（E11 的 simhash 是
+  // 0.75/0.80/0.85/0.90，mih 是 0.875/0.90625/0.9375），共用分类轴会在别人
+  // 的格子上写出 null，ECharts 便就地断线，看起来像“缺测”，其实每条线只是
+  // 没在那个 τ 上测过。按各自的点连线既不断，也不会把两组数据接在一起。
+  function xySeries(name, points, colorIndex = 0, extra = {}) {
+    return lineSeries(name, points, colorIndex, extra);
+  }
+
+  function pointsOf(groupRows, xField, yField) {
+    return groupRows
+      .map((row) => [numeric(row[xField]), numeric(row[yField])])
+      .filter(([x, y]) => x !== null && y !== null)
+      .sort((left, right) => left[0] - right[0]);
+  }
+
   function baseOption(xLabels, series, yAxisExtra = {}) {
     return {
       grid: { left: 56, right: 56, top: 48, bottom: 44 },
@@ -797,21 +813,20 @@
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(row);
     });
-    const partitions = [...new Set(rows.map((row) => String(row.partitions)))]
-      .sort((left, right) => Number(left) - Number(right));
-    const labels = partitions.map((value) => `P=${value}`);
     const series = [];
     [...groups.entries()].forEach(([name, groupRows], index) => {
-      const byPartition = new Map(groupRows.map((row) => [String(row.partitions), row]));
-      series.push(lineSeries(`${name} 加速比`, partitions.map((value) =>
-        numeric(byPartition.get(value)?.speedup)), index));
-      series.push(lineSeries(`${name} 并行效率`, partitions.map((value) =>
-        numeric(byPartition.get(value)?.efficiency)), index,
-      { lineStyle: { width: 2, type: "dashed" } }));
+      series.push(xySeries(`${name} 加速比`, pointsOf(groupRows, "partitions", "speedup"), index));
+      series.push(xySeries(`${name} 并行效率`,
+        pointsOf(groupRows, "partitions", "efficiency"), index,
+        { lineStyle: { width: 2, type: "dashed" } }));
     });
     drawChart(el.chartE5, {
-      ...baseOption(labels, series, { min: 0, name: "加速比 / 效率" }),
-      xAxis: { type: "category", data: labels, boundaryGap: false, name: "分区数 P" }
+      grid: { left: 56, right: 56, top: 48, bottom: 44 },
+      tooltip: { trigger: "axis" },
+      legend: { top: 8, type: "scroll" },
+      xAxis: { type: "value", name: "分区数 P", min: 0, axisLabel: { formatter: "P={value}" } },
+      yAxis: { type: "value", min: 0, name: "加速比 / 效率" },
+      series
     }, true);
     return true;
   }
@@ -826,24 +841,23 @@
       if (!grouped.has(row.algo)) grouped.set(row.algo, []);
       grouped.get(row.algo).push(row);
     });
-    const thresholds = [...new Set(rows.map((row) => String(row.threshold)))]
-      .sort((left, right) => Number(left) - Number(right));
-    const labels = thresholds.map((value) => `τ=${value}`);
     const series = [];
     [...grouped.entries()].forEach(([algo, groupRows], index) => {
-      const byThreshold = new Map(groupRows.map((row) => [String(row.threshold), row]));
-      series.push(lineSeries(`${algo} 簇纯度`, thresholds.map((value) =>
-        numeric(byThreshold.get(value)?.purity_multi)), index));
-      series.push(lineSeries(`${algo} 迭代轮数`, thresholds.map((value) =>
-        numeric(byThreshold.get(value)?.iterations)), index, { yAxisIndex: 1 }));
+      series.push(xySeries(`${algo} 簇纯度`,
+        pointsOf(groupRows, "threshold", "purity_multi"), index));
+      series.push(xySeries(`${algo} 迭代轮数`,
+        pointsOf(groupRows, "threshold", "iterations"), index, { yAxisIndex: 1 }));
     });
     drawChart(el.chartE11, {
-      ...baseOption(labels, series, { min: 0, max: 1, name: "纯度" }),
+      grid: { left: 56, right: 72, top: 48, bottom: 44 },
+      tooltip: { trigger: "axis" },
+      legend: { top: 8, type: "scroll" },
+      xAxis: { type: "value", name: "相似度阈值 τ", scale: true },
       yAxis: [
         { type: "value", min: 0, max: 1, name: "纯度" },
         { type: "value", name: "轮数" }
       ],
-      xAxis: { type: "category", data: labels, boundaryGap: false, name: "阈值 τ" }
+      series
     }, true);
     return true;
   }
