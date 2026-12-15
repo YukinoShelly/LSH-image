@@ -292,7 +292,61 @@ def fig_skew(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew)
+def fig_e11(results: Path, out: Path) -> list[Path]:
+    """E11: cluster purity against tau, and rounds against graph diameter.
+
+    The right panel is the claim B-6 rests on: handbook 8.8's loop runs until
+    nothing changes, and after k rounds a vertex holds the minimum within k hops,
+    so the number of rounds tracks the diameter.  If those two lines diverge the
+    label propagation is either stopping early or doing extra work.
+    """
+    rows: list[dict] = []
+    for path in gather("e11_cc_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("threshold"))
+    if not rows:
+        print("  跳过 fig_e11：还没有 e11_cc_*.csv（先跑 experiments.e11_cc）")
+        return []
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    for algo in sorted({row["algo"] for row in rows}):
+        subset = sorted((row for row in rows if row["algo"] == algo),
+                        key=lambda row: float(row["threshold"]))
+        thresholds = [float(row["threshold"]) for row in subset]
+        axes[0].plot(thresholds, [float(row["purity_multi"]) for row in subset],
+                     marker="o", label=f"{algo} (size>=2 clusters)")
+        axes[0].plot(thresholds, [float(row["purity_all"]) for row in subset],
+                     marker="s", linestyle="--", alpha=0.6,
+                     label=f"{algo} (all clusters)")
+
+        diameters = [float(row["diameter"]) for row in subset]
+        rounds = [float(row["iterations"]) for row in subset]
+        axes[1].plot(diameters, rounds, marker="o", linestyle="",
+                     label=algo)
+        if diameters:
+            span = [0, max(diameters) + 1]
+            axes[1].plot(span, [value + 1 for value in span], linestyle=":",
+                         color="#aaaaaa", linewidth=1.0)
+            axes[1].plot(span, span, linestyle="-", color="#dddddd", linewidth=1.0)
+
+    axes[0].set_xlabel("cosine threshold tau")
+    axes[0].set_ylabel("cluster purity")
+    axes[0].set_title("E11 purity vs tau (chaining at low tau)", fontsize=9)
+    axes[0].set_ylim(0, 1.05)
+    axes[0].legend(fontsize=6)
+
+    axes[1].set_xlabel("graph diameter")
+    axes[1].set_ylabel("rounds to converge")
+    axes[1].set_title("Rounds track the diameter (+1 to notice)", fontsize=9)
+    axes[1].legend(fontsize=7)
+
+    target = out / "fig_e11_cc.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11)
 
 
 def main(argv=None) -> int:
