@@ -35,7 +35,7 @@
 
 ### 尚未实现
 
-A 侧的 E6/E9/E13，以及报告章节（A-9、C-9；B 的「分布式设计」已完成）。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
+A 侧的 E6/E9/E13（Should / Should / Could）与 C-9 报告章节及统稿；A-9、B-10 两章已完成。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
 
 ## 本地运行
 
@@ -92,6 +92,7 @@ python tests/http_read_views_smoke.py --base-url http://127.0.0.1:5000 --output 
 ## 文档
 
 - [开发手册 v3.0](docs/LSH图像检索-开发手册v3.0.md)
+- [算法与评测（A-9 报告章节）](docs/报告-算法与复杂度.md)
 - [分布式设计（B-10 报告章节）](docs/报告-分布式设计.md)
 - [数据与产物的路径约定](docs/路径约定.md)
 - [API 契约与错误码](demo/contract/api_contract.md)
