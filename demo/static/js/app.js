@@ -665,10 +665,26 @@
     return Number.isFinite(parsed) ? parsed : null;
   }
 
-  function runRows(runs, prefix) {
-    const run = runs.find((item) => item.run_id === prefix) ||
-      runs.find((item) => String(item.run_id).startsWith(`${prefix}_`));
-    return run && Array.isArray(run.data) ? run.data : [];
+  // 按**列名**选表，而不是按文件名前缀猜：results 目录里同一族往往有两三张表
+  // （e05_parallelism_s.csv 与 e05_cpu_probe.csv 都以 e05_ 开头），按前缀取第一个
+  // 会拿到没有 speedup/efficiency 列的那张，图会静默画空。`prefer` 只用来在同样
+  // 满足列名要求的表里挑更合适的一张。
+  function findRun(runs, required, prefer = []) {
+    const candidates = runs.filter((run) =>
+      Array.isArray(run.data) && run.data.length > 0 &&
+      Array.isArray(run.fields) && required.every((name) => run.fields.includes(name)));
+    if (candidates.length === 0) return null;
+    for (const prefix of prefer) {
+      const hit = candidates.find((run) => run.run_id === prefix ||
+        String(run.run_id).startsWith(`${prefix}_`));
+      if (hit) return hit;
+    }
+    return candidates[0];
+  }
+
+  function rowsOf(runs, required, prefer) {
+    const run = findRun(runs, required, prefer);
+    return run ? run.data : [];
   }
 
   function disposeCharts() {
@@ -712,8 +728,8 @@
   }
 
   function drawE2(runs) {
-    const measured = runRows(runs, "e02_measured");
-    const theory = runRows(runs, "params_grid");
+    const measured = rowsOf(runs, ["b", "r", "m", "recall", "cand_rate"], ["e02_measured"]);
+    const theory = rowsOf(runs, ["b", "r", "R_hat", "C_hat"], ["params_grid"]);
     if (!measured.length || !theory.length) return false;
     const theoryByKey = new Map(theory.map((row) => [`${row.b},${row.r}`, row]));
     const rows = measured.filter((row) => String(row.m) === "0");
@@ -733,7 +749,7 @@
   }
 
   function drawE3(runs) {
-    const rows = runRows(runs, "e03");
+    const rows = rowsOf(runs, ["b", "r", "m", "brute_map", "lsh_map"], ["e03"]);
     if (!rows.length) return false;
     const labels = rows.map((row) => `${row.b}/${row.r}/m${row.m}`);
     const brute = rows.map((row) => numeric(row.brute_map));
@@ -746,7 +762,7 @@
   }
 
   function drawE4(runs) {
-    const rows = runRows(runs, "e04");
+    const rows = rowsOf(runs, ["label", "median_s", "shuffle_read_bytes"], ["e04_scale"]);
     if (!rows.length) return false;
     const labels = rows.map((row) => row.label ?? String(row.records));
     const seconds = rows.map((row) => numeric(row.median_s));
@@ -769,7 +785,11 @@
   }
 
   function drawE5(runs) {
-    const rows = runRows(runs, "e05");
+    const rows = rowsOf(
+      runs,
+      ["algo", "workers", "partitions", "speedup", "efficiency"],
+      ["e05_parallelism"],
+    );
     if (!rows.length) return false;
     const groups = new Map();
     rows.forEach((row) => {
@@ -797,7 +817,9 @@
   }
 
   function drawE11(runs) {
-    const rows = runRows(runs, "e11");
+    const rows = rowsOf(
+      runs, ["algo", "threshold", "purity_multi", "iterations"], ["e11_cc"],
+    );
     if (!rows.length) return false;
     const grouped = new Map();
     rows.forEach((row) => {

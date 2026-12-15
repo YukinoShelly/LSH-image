@@ -541,5 +541,86 @@ class TemplateConsistencyTest(unittest.TestCase):
         self.assertIn('body.append("m", String(m))', script)
 
 
+class ChartSelectionTest(unittest.TestCase):
+    """The dashboard picks its tables by column name; that must hit the real CSVs.
+
+    This is the regression for the E5 chart coming out blank: the script used to
+    look tables up by ``run_id`` prefix, so ``e05_cpu_probe.csv`` (which starts
+    with ``e05_`` and has no ``speedup``/``partitions`` columns) shadowed
+    ``e05_parallelism_s.csv`` and every plotted point became ``null``.  Selecting
+    by the columns the chart actually reads makes that impossible -- and this test
+    reproduces the browser's selection rule in Python against the committed
+    ``results/`` tree, so a missing column fails here instead of on screen.
+    """
+
+    IDENTITY_COLUMNS = {"algo", "workers", "partitions", "label", "b", "r", "m",
+                        "threshold", "feature", "tier"}
+
+    def read(self, relative):
+        return (ROOT / relative).read_text(encoding="utf-8")
+
+    @staticmethod
+    def pick(runs, required, prefer):
+        """Mirror of ``findRun`` in app.js: first table holding every column."""
+        candidates = [run for run in runs
+                      if run.get("data") and set(required) <= set(run.get("fields") or ())]
+        for prefix in prefer:
+            for run in candidates:
+                if run["run_id"] == prefix or run["run_id"].startswith(prefix + "_"):
+                    return run
+        return candidates[0] if candidates else None
+
+    def charts(self):
+        script = self.read("demo/static/js/app.js")
+        found = re.findall(
+            r"rowsOf\(\s*runs,\s*\[([^\]]*)\](?:\s*,\s*\[([^\]]*)\])?\s*,?\s*\)",
+            script, re.DOTALL)
+        return [(re.findall(r'"([^"]+)"', required), re.findall(r'"([^"]+)"', prefer or ""))
+                for required, prefer in found]
+
+    def test_the_script_declares_one_selection_per_plotted_series_group(self):
+        self.assertEqual(len(self.charts()), 6,
+                         "E2 两条曲线 + E3 + E4 + E5 + E11 共 6 处选表")
+
+    def test_every_chart_finds_a_table_with_the_columns_it_reads(self):
+        runs = ResultsDirectory(ROOT / "results").experiments_response()["runs"]
+        self.assertTrue(runs, "results/ 里应当有已提交的实验 CSV")
+        for required, prefer in self.charts():
+            with self.subTest(required=required, prefer=prefer):
+                run = self.pick(runs, required, prefer)
+                self.assertIsNotNone(run, f"没有表同时含列 {required}")
+
+    def test_the_plotted_columns_actually_carry_numbers(self):
+        runs = ResultsDirectory(ROOT / "results").experiments_response()["runs"]
+        for required, prefer in self.charts():
+            run = self.pick(runs, required, prefer)
+            self.assertIsNotNone(run)
+            for field in required:
+                if field in self.IDENTITY_COLUMNS:
+                    continue
+                with self.subTest(table=run["file"], field=field):
+                    values = []
+                    for row in run["data"]:
+                        raw = row.get(field, "")
+                        if raw not in ("", None):
+                            values.append(float(raw))
+                    self.assertTrue(values, f"{run['file']} 的 {field} 列全空，图会画不出来")
+
+    def test_e5_reads_the_parallelism_table_not_the_cpu_probe(self):
+        runs = ResultsDirectory(ROOT / "results").experiments_response()["runs"]
+        run = self.pick(runs, ["algo", "workers", "partitions", "speedup", "efficiency"],
+                        ["e05_parallelism"])
+        self.assertEqual(run["file"], "e05_parallelism_s.csv")
+        self.assertNotEqual(run["file"], "e05_cpu_probe.csv")
+        partitions = {row["partitions"] for row in run["data"]}
+        self.assertEqual(partitions, {"4", "8", "16", "32"})
+        speedups = {float(row["speedup"]) for row in run["data"]}
+        self.assertIn(1.0, speedups)
+
+    def test_the_cpu_probe_table_still_reaches_the_table_view(self):
+        runs = ResultsDirectory(ROOT / "results").experiments_response()["runs"]
+        self.assertIn("e05_cpu_probe", {run["run_id"] for run in runs})
+
+
 if __name__ == "__main__":
     unittest.main()
