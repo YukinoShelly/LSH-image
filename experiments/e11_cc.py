@@ -139,17 +139,31 @@ def parse_thresholds(text: str) -> list[float]:
     return values
 
 
-def run_threshold(scored, tau: float, *, tier: str, partitions: int, groups, **kwargs):
-    """Verify at ``tau`` (a filter on the once-scored pairs) and cluster the edges."""
+def run_threshold(scored, tau: float, *, tier: str, partitions: int, groups,
+                  edges_path=None, clusters_path=None, **kwargs):
+    """Verify at ``tau`` (a filter on the once-scored pairs) and cluster the edges.
+
+    ``edges_path``/``clusters_path`` are optional C-6 outputs: when given, the
+    verified edges at this threshold and the connected-component labels are
+    persisted so the demo's near-duplicate view can read real pairs (with their
+    Hamming distance and this threshold) instead of the frozen fixture manifest.
+    """
     started = time.time()
-    edges = scored.filter(lambda row: row[2] >= tau).map(lambda row: (int(row[0]), int(row[1])))
+    filtered = scored.filter(lambda row: row[2] >= tau)
+    edges = filtered.map(lambda row: (int(row[0]), int(row[1])))
     edges = edges.cache()
     edge_count = int(edges.count())
     label_pairs = edges.map(lambda pair: (pair[0], pair[1])).collect()
     shape = diameter(label_pairs)
 
+    if edges_path is not None:
+        from pipeline.near_dup import write_edges
+
+        write_edges(filtered, edges_path)
+
     result = connected_components(
-        edges, tier=tier, partitions=partitions, checkpoint_every=0, **kwargs
+        edges, tier=tier, partitions=partitions, checkpoint_every=0,
+        clusters_path=clusters_path, **kwargs
     )
     labels = [(int(vertex), int(label)) for vertex, label in result.labels.collect()]
     # The cache belongs to the caller once connected_components returns; a τ grid
@@ -170,15 +184,29 @@ def run_threshold(scored, tau: float, *, tier: str, partitions: int, groups, **k
     }
 
 
+def hamming_ceiling(tau: float, bits: int = 64) -> int:
+    """Distance ceiling for a similarity threshold ``tau`` in the Hamming family.
+
+    ``verify_hamming`` emits ``score = 1 - d/64``, so ``tau = 0.875`` means
+    ``d <= 8``.  Passing ``tau`` itself as the ceiling (``int(0.875) == 0``, as an
+    earlier version did) would keep only exact hash collisions -- the family had
+    never been swept, so ``simhash`` runs were unaffected.
+    """
+    return int(round(int(bits) * (1.0 - float(tau))))
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--algo", default="simhash", choices=ALGOS)
     parser.add_argument("--tier", default=None)
     parser.add_argument("--thresholds", default="0.75,0.80,0.85,0.90",
-                        help="余弦阈值网格，逗号分隔；汉明一族用整数距离")
+                        help="相似度阈值网格（汉明一族按 score = 1 - d/64 折算），逗号分隔")
     parser.add_argument("--partitions", type=int, default=None)
     parser.add_argument("--gt", type=Path, default=None, help="gt_holidays.json")
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--write-clusters", type=float, default=None, metavar="TAU",
+                        help="在该阈值落盘 edges_<algo>_<tier>.parquet 与 "
+                             "clusters_<algo>_<tier>.parquet（C-6 演示读取）")
     parser.add_argument("--local", action="store_true")
     parser.add_argument("--master", default=None)
     return parser.parse_args(argv)
@@ -222,17 +250,26 @@ def main(argv=None) -> int:
         db_ids, db_values = load_database(context, config, tier, args.algo)
         floor = thresholds[0]
         if verifier == "hamming":
-            scored = verify_hamming(pairs, db_ids, db_values, int(floor)).cache()
+            scored = verify_hamming(
+                pairs, db_ids, db_values, hamming_ceiling(floor)).cache()
         else:
             scored = verify_cosine(pairs, db_ids, db_values, floor).cache()
         scored_pairs = int(scored.count())
         print(f"  τ ≥ {floor} 的打分对: {scored_pairs:,}", flush=True)
 
+        write_tau = args.write_clusters
         recorder = StageRecorder(context)
         for tau in thresholds:
             recorder.start()
+            persist = write_tau is not None and abs(tau - write_tau) < 1e-9
+            paths = {}
+            if persist:
+                paths = {
+                    "edges_path": out / f"edges_{args.algo}_{tier.lower()}.parquet",
+                    "clusters_path": out / f"clusters_{args.algo}_{tier.lower()}.parquet",
+                }
             row = run_threshold(scored, tau, tier=tier, partitions=partitions,
-                                groups=groups, vertex_ids=None)
+                                groups=groups, vertex_ids=None, **paths)
             cost = recorder.finish()
             row.update({
                 "exp": "e11", "algo": args.algo, "tier": tier,
@@ -246,6 +283,29 @@ def main(argv=None) -> int:
                   f"（≥2 的 {row['multi_clusters']:>5,}，最大 {row['largest']:>4}）"
                   f"  轮数 {row['iterations']:>2}  直径 {row['diameter']:>3}"
                   f"  纯度 {row['purity_multi']:.4f}  {row['elapsed_s']:.0f}s", flush=True)
+            if persist:
+                report = {
+                    "algo": args.algo,
+                    "tier": tier,
+                    "threshold": tau,
+                    "hamming_threshold": (hamming_ceiling(tau)
+                                          if verifier == "hamming" else None),
+                    "edges": row["edges"],
+                    "vertices": row["vertices"],
+                    "clusters": row["clusters"],
+                    "multi_clusters": row["multi_clusters"],
+                    "largest": row["largest"],
+                    "iterations": row["iterations"],
+                    "converged": row["converged"],
+                    "purity_multi": row["purity_multi"],
+                }
+                report_path = out / f"clusters_{args.algo}_{tier.lower()}_report.json"
+                report_path.write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
+                print(f"    簇落盘: {paths['clusters_path']}", flush=True)
+                print(f"    边落盘: {paths['edges_path']}", flush=True)
+                print(f"    报告  : {report_path}", flush=True)
         scored.unpersist()
         pairs.unpersist()
     finally:

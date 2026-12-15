@@ -529,6 +529,41 @@ body {
   color: #ffffff;
 }
 
+/* C-6 多探针滑块：与 k 选择器同一形状，放在它右边 */
+.m-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-subtle);
+  padding: 3px 6px;
+  border-radius: 999px;
+}
+
+.m-selector__label {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  padding: 0 6px;
+  font-weight: 600;
+  cursor: help;
+}
+
+.m-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-btn.is-active {
+  background: var(--ink-primary);
+  color: #ffffff;
+}
+
 /* 结果密排网格：严格从左到右、从上到下阅读，且保留每张图像原始长宽比（height: auto） */
 .gallery-grid {
   display: grid;
@@ -764,6 +799,65 @@ body {
   gap: 10px;
 }
 
+/* C-6 去重簇（E11 连通分量）：只有当 /api/duplicates 返回 clusters 时才出现 */
+.dup-cluster-section {
+  margin-bottom: 18px;
+}
+
+.dup-cluster-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.dup-cluster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.dup-cluster-item {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  background: #faf9f6;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.dup-cluster-item.is-selected {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.14);
+}
+
+.dup-cluster-item__thumbs {
+  display: flex;
+  gap: 4px;
+}
+
+.dup-cluster-item__thumbs img {
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+}
+
+.dup-cluster-item__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
 .dup-pair-item {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
@@ -920,6 +1014,52 @@ body {
 
 .runs-table-wrap {
   overflow-x: auto;
+}
+
+/* C-6 实验看板：results CSV 画出的曲线（ECharts），无数据时整段隐藏 */
+.exp-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.exp-charts__note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.chart-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  padding: 14px 14px 6px;
+  min-width: 0;
+}
+
+.chart-card__head {
+  margin-bottom: 6px;
+}
+
+.chart-card__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.chart-card__hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.chart-card__canvas {
+  width: 100%;
+  height: 280px;
 }
 
 .runs-table {

@@ -51,9 +51,25 @@ python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s
 
 不传 `--provider` 时仍是 `FixtureSearchProvider`，页面、HTTP 字段与错误码都不变；`--provider lsh` 只是把 `create_app` 的两个注入点换成真实实现。库内图片的缩略图走同一条媒体路由（`/media/lsh/<id>.jpg`），由导出的映射解析，因此换提供者不需要改动 `/api/examples`、`/api/duplicates` 或 `demo/media`。`--probes` 是手册 7.4 的多探针 `m`，只增加每次查询的桶查找次数。`tests/test_lsh_provider.py` 用一个小索引检查服务与离线 `query_batch` 的结果一致。
 
+## 接上真实结果（C-6）
+
+两张读视图也可以读离线产物，仍然只是启动参数：
+
+```bash
+python -m experiments.e11_cc --algo mih --thresholds 0.875,0.90625,0.9375 \
+    --write-clusters 0.875
+python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s \
+    --results-dir ~/results
+```
+
+- `--results-dir` 让 `/api/duplicates` 读 `clusters_<algo>_<tier>.parquet` + `clusters_<algo>_<tier>_report.json` + `edges_<algo>_<tier>.parquet`（同族三件套齐了才认），按簇浏览并填入真实的 `hamming_distance` 与 `threshold`；让 `/api/experiments` 读 `results/*.csv`，页面用 ECharts 画理论 vs 实测、mAP 损失、规模、并行度与连通分量曲线。
+- 它必须与 `--index-dir` 一起给：簇里每张图都是图库图片，缩略图只有导出的索引能提供。
+- 不给 `--results-dir` 时两个接口仍返回 `source=fixture` / `source=none`，`demo/fixtures/*.json` 的冻结响应原样成立。
+- 多探针滑块（`m` 0/1/2）随请求发送：`LSHSearchProvider` 声明 `probe_limit`，路由只在提供者声明了它时才透传 `probes=m`；响应里的 `candidate_count` 与 B-4 的 `cand_count` 同口径。对只实现 `search(query, k)` 的提供者（样例与反序测试提供者）显式传 `m>0` 会得到 400 `invalid_m`，而不是被忽略。契约细节见 [API 契约](api_contract.md)。
+
 ## 去重与实验视图
 
-- `GET /api/duplicates` 读取目录里的 `duplicate_pair`。默认图对是 `ref-02` 和其裁剪调色变体 `ref-05`，`source` 为 `fixture`，两张图片通过返回的 `/media/` URL 访问。`hamming_distance` 和 `threshold` 的 `null` 表示尚未计算。
-- `GET /api/experiments` 返回 `{"source":"none","runs":[]}`，表示当前服务尚无实验记录。日后接入真实记录时，替换目录的数据来源并保留响应结构。
+- `GET /api/duplicates` 默认读取目录里的 `duplicate_pair`：`ref-02` 和其裁剪调色变体 `ref-05`，`source` 为 `fixture`，两张图片通过返回的 `/media/` URL 访问，`hamming_distance` 和 `threshold` 的 `null` 表示尚未计算。挂上 `ResultsDirectory` 后同一接口返回 `source="e11"` 的簇与图对（见上一节）。
+- `GET /api/experiments` 默认返回 `{"source":"none","runs":[]}`，表示当前服务尚无实验记录；挂上 `ResultsDirectory` 后返回 `source="results"` 的真实运行记录与 CSV 行。
 
 需要演示不同图对时，复制 `demo/media` 到独立目录，替换 `manifest.json` 的 `duplicate_pair`。两侧 `image_id` 须已登记，且 `variant_type` 应反映实际变体。新图片也要登记文件名、宽高和 SHA‑256。用 `create_app(catalog=ImageCatalog(media_dir="/absolute/path/to/copied-media"))` 重启服务后，去重响应与媒体路由会一起读取新目录。`demo/fixtures/duplicates.json` 和 `experiments.json` 是默认契约的复验样例，客户端应请求实际服务读取数据。

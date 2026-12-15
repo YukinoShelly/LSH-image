@@ -119,6 +119,17 @@
               <button type="button" class="k-btn" data-k="5">5</button>
               <button type="button" class="k-btn is-active" data-k="10">10</button>
             </div>
+
+            <!-- C-6：多探针滑块（手册 7.4）。只在真实检索器（--provider lsh）上生效。 -->
+            <div class="m-selector" role="group" aria-label="多探针数 m">
+              <span
+                class="m-selector__label"
+                title="手册 7.4：每个带翻转 m 个最靠近超平面的位，查询端桶查找次数从 B 变成 B×(1+m)"
+              >多探针 m</span>
+              <button type="button" class="m-btn is-active" data-m="0" aria-pressed="true">0</button>
+              <button type="button" class="m-btn" data-m="1" aria-pressed="false">1</button>
+              <button type="button" class="m-btn" data-m="2" aria-pressed="false">2</button>
+            </div>
           </div>
 
           <!-- 状态 A：加载骨架 -->
@@ -248,6 +259,12 @@
 
       <div id="dupContentLayout" class="dup-layout" hidden>
         <aside class="dup-sidebar" aria-label="候选图像对列表">
+          <!-- C-6：E11 连通分量簇（真实结果时显示，按簇浏览） -->
+          <div id="dupClusterSection" class="dup-cluster-section" hidden>
+            <div class="dup-sidebar__title">去重簇 · E11 连通分量</div>
+            <p id="dupClusterMeta" class="dup-cluster-meta"></p>
+            <div id="dupClusterList" class="dup-cluster-list" role="group" aria-label="选择去重簇"></div>
+          </div>
           <div class="dup-sidebar__title">图对列表</div>
           <div id="dupPairsList" class="dup-pair-list" role="group" aria-label="选择近重复图对"></div>
         </aside>
@@ -343,6 +360,46 @@
           <tbody id="expRunsTbody"></tbody>
         </table>
       </div>
+
+      <!-- C-6：实验看板。数据来自 /api/experiments 里的 results CSV 行。 -->
+      <div id="expCharts" class="exp-charts" hidden>
+        <p id="expChartsNote" class="exp-charts__note" role="status"></p>
+        <article class="chart-card">
+          <header class="chart-card__head">
+            <h2 class="chart-card__title">E2 · 理论 vs 实测（SimHash，m=0）</h2>
+            <p class="chart-card__hint">R̂ 与实测召回率、Ĉ 与实测候选率</p>
+          </header>
+          <div id="chartE2" class="chart-card__canvas"></div>
+        </article>
+        <article class="chart-card">
+          <header class="chart-card__head">
+            <h2 class="chart-card__title">E3 · 端到端 mAP 损失</h2>
+            <p class="chart-card__hint">暴力余弦 vs LSH 重排的 mAP（虚线为暴力上界）</p>
+          </header>
+          <div id="chartE3" class="chart-card__canvas"></div>
+        </article>
+        <article class="chart-card">
+          <header class="chart-card__head">
+            <h2 class="chart-card__title">E4 · 规模曲线</h2>
+            <p class="chart-card__hint">建索引耗时与 Shuffle 读取字节随记录数的变化</p>
+          </header>
+          <div id="chartE4" class="chart-card__canvas"></div>
+        </article>
+        <article class="chart-card">
+          <header class="chart-card__head">
+            <h2 class="chart-card__title">E5 · 并行度</h2>
+            <p class="chart-card__hint">加速比与并行效率 E_p = T₁/(p·T_p) 随分区数的变化</p>
+          </header>
+          <div id="chartE5" class="chart-card__canvas"></div>
+        </article>
+        <article class="chart-card">
+          <header class="chart-card__head">
+            <h2 class="chart-card__title">E11 · 连通分量</h2>
+            <p class="chart-card__hint">簇纯度与迭代轮数随阈值 τ 的变化</p>
+          </header>
+          <div id="chartE11" class="chart-card__canvas"></div>
+        </article>
+      </div>
     </section>
   </main>
 
@@ -369,6 +426,7 @@
     </div>
   </div>
 
+  <script src="/static/js/vendor/echarts.min.js"></script>
   <script src="/static/js/api_client.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

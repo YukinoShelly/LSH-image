@@ -94,12 +94,25 @@ class SearchOutcome:
     status: Literal["ready", "algorithm_pending"]
     source: Literal["fixture", "lsh", "none"]
     results: tuple[RankedHit, ...] = ()
+    #: Handbook C-6: how many candidates the lookup produced before reranking.
+    #: ``None`` means "this provider did not count" -- the fixture provider looks
+    #: nothing up, so its response body keeps its four keys.
+    candidate_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.candidate_count is not None:
+            value = self.candidate_count
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("candidate_count must be a non-negative integer or None")
 
     def to_dict(self, request_id: str) -> dict:
         if not isinstance(request_id, str) or not request_id:
             raise ValueError("request_id must be a nonempty string")
-        return {"request_id": request_id, "status": self.status, "source": self.source,
-                "results": [hit.to_dict() for hit in self.results]}
+        payload = {"request_id": request_id, "status": self.status, "source": self.source,
+                   "results": [hit.to_dict() for hit in self.results]}
+        if self.candidate_count is not None:
+            payload["candidate_count"] = self.candidate_count
+        return payload
 
 
 @runtime_checkable
@@ -109,6 +122,12 @@ class SearchProvider(Protocol):
 
         Providers preserve rank order and use source='lsh' only for a real LSH
         implementation. Unsupported algorithms yield algorithm_pending/none.
+
+        Handbook C-6 adds two optional extensions without changing this signature:
+        a provider whose ``search`` also accepts ``probes=m`` (handbook 7.4
+        multi-probe) declares ``probe_limit``, and any provider may report
+        ``candidate_count`` on the returned outcome. Providers that declare
+        neither behave exactly as before.
         """
         ...
 

@@ -47,6 +47,7 @@ import numpy as np
 
 from .fixture import ImageCatalog
 from .interfaces import QueryImage, QueryValidationError, RankedHit, SearchOutcome
+from ..results_view import ResultViewsMixin
 
 __all__ = [
     "CosineReranker",
@@ -54,6 +55,7 @@ __all__ = [
     "LSHSearchProvider",
     "LoadedIndex",
     "LshImageCatalog",
+    "PROBE_LIMIT",
     "SimHashCandidateRetriever",
     "THUMBNAIL_PREFIX",
     "build_lsh_provider",
@@ -387,19 +389,31 @@ class CosineReranker:
         return entries
 
     def rerank(self, vector, image_ids, k: int) -> list[RankedHit]:
+        return self.hits_from(self.score(vector, image_ids), k)
+
+    def hits_from(self, entries, k: int) -> list[RankedHit]:
+        """Turn scored entries into ``RankedHit``s -- the protocol's tail half.
+
+        Split out so :class:`LSHSearchProvider` can report how many candidates the
+        rerank actually saw (C-6's ``candidate_count``) without scoring twice.
+        """
         if isinstance(k, bool) or not isinstance(k, int) or k < 1:
             raise QueryValidationError("invalid_k", "返回张数 k 必须是正整数。")
         return [
             RankedHit(rank=rank, image_id=str(image_id),
                       thumbnail_url=self.index.thumbnail_url(image_id),
                       cosine_score=score)
-            for rank, (score, image_id) in enumerate(self.score(vector, image_ids)[:k], 1)
+            for rank, (score, image_id) in enumerate(entries[:k], 1)
         ]
 
 
 # ---------------------------------------------------------------------------
 # The provider
 # ---------------------------------------------------------------------------
+
+#: Handbook C-6 的滑块取值：0 / 1 / 2。更大的 m 在 rows=10 时会让一次查询的桶
+#: 查找涨到 B×(1+m) = 384 次而收益递减，所以 API 层面封顶在这里。
+PROBE_LIMIT = 2
 
 
 class LSHSearchProvider:
@@ -408,30 +422,73 @@ class LSHSearchProvider:
     ``source="lsh"`` is used for every real answer, including the empty one: zero
     candidates is a successful retrieval with no match, not ``algorithm_pending``
     (that status belongs to the fixture provider and stays untouched).
+
+    Two C-6 extensions, both optional so the ``SearchProvider`` protocol of
+    ``interfaces.py`` is unchanged and providers that only implement
+    ``search(query, k)`` keep working:
+
+    * ``probe_limit`` announces that ``search`` accepts ``probes=m`` (handbook 7.4
+      multi-probe). ``demo/app.py`` only passes the request's ``m`` when the
+      provider declares this attribute;
+    * the returned ``SearchOutcome`` carries ``candidate_count``: how many
+      candidates survived the lookup and entered the rerank (the same quantity
+      B-4 reports as ``cand_count``, so the demo and E3 speak about one number).
     """
 
-    def __init__(self, index: LoadedIndex, extractor=None, retriever=None, reranker=None):
+    def __init__(self, index: LoadedIndex, extractor=None, retriever=None, reranker=None,
+                 probe_limit: int = PROBE_LIMIT):
         self.index = index
         self.extractor = extractor if extractor is not None else DeepFeatureExtractor(index)
         self.retriever = (retriever if retriever is not None
                           else SimHashCandidateRetriever(index))
         self.reranker = reranker if reranker is not None else CosineReranker(index)
+        self.probe_limit = min(int(probe_limit), int(index.rows))
+        self._retrievers: dict[int, object] = {}
+        if isinstance(self.retriever, SimHashCandidateRetriever):
+            self._retrievers[int(self.retriever.probes)] = self.retriever
 
     @property
     def version(self) -> str:
         return self.index.version
 
-    def search(self, query: QueryImage, k: int = 10) -> SearchOutcome:
+    def retriever_for(self, probes: int | None):
+        """Return the retriever for ``probes``, building it once per m value."""
+        if probes is None:
+            return self.retriever
+        value = int(probes)
+        if value < 0 or value > self.probe_limit:
+            raise QueryValidationError(
+                "invalid_m", f"多探针数 m 必须在 0 到 {self.probe_limit} 之间。")
+        cached = self._retrievers.get(value)
+        if cached is not None:
+            return cached
+        if not isinstance(self.retriever, SimHashCandidateRetriever):
+            raise QueryValidationError("invalid_m", "当前检索器不支持多探针 m。")
+        built = SimHashCandidateRetriever(self.index, probes=value)
+        self._retrievers[value] = built
+        return built
+
+    def search(self, query: QueryImage, k: int = 10, probes: int | None = None) -> SearchOutcome:
         if isinstance(k, bool) or not isinstance(k, int) or k < 1:
             raise QueryValidationError("invalid_k", "返回张数 k 必须是正整数。")
         if not isinstance(query, QueryImage):
             raise QueryValidationError("invalid_image", "检索输入必须是已解码的图片。")
         vector = np.asarray(self.extractor.extract(query), dtype=np.float32)
-        candidates = self.retriever.candidates(vector, self.index)
-        if not candidates:
-            return SearchOutcome(status="ready", source="lsh")
-        hits = self.reranker.rerank(vector, candidates, k)
-        return SearchOutcome(status="ready", source="lsh", results=tuple(hits))
+        candidates = self.retriever_for(probes).candidates(vector, self.index)
+        hits, seen = self._rank(vector, candidates, k)
+        return SearchOutcome(status="ready", source="lsh", results=tuple(hits),
+                             candidate_count=seen)
+
+    def _rank(self, vector, candidates, k: int):
+        """``(hits, candidate_count)``; the count is after the self-match filter."""
+        score = getattr(self.reranker, "score", None)
+        build = getattr(self.reranker, "hits_from", None)
+        if callable(score) and callable(build):
+            entries = score(vector, candidates)
+            return build(entries, k), len(entries)
+        # A reranker that only implements the protocol method: report the size of
+        # the candidate list it was handed, which is what the lookup produced.
+        return list(self.reranker.rerank(vector, candidates, k)), len(candidates)
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +496,7 @@ class LSHSearchProvider:
 # ---------------------------------------------------------------------------
 
 
-class LshImageCatalog(ImageCatalog):
+class LshImageCatalog(ResultViewsMixin, ImageCatalog):
     """Fixture catalog plus ``/media/lsh/<id>.jpg`` from the exported mapping.
 
     ``create_app(catalog=...)`` is the documented extension point for serving a
@@ -447,11 +504,18 @@ class LshImageCatalog(ImageCatalog):
     routes: the media route already resolves every filename through
     ``catalog.media_resource``.  Sample queries, duplicate pairs and the media
     index of ``demo/media`` keep working unchanged.
+
+    C-6 adds one more thing here: when a :class:`demo.results_view.ResultsDirectory`
+    is supplied, the two result endpoints answer from the offline artifacts
+    (E11 clusters, ``results/*.csv``) instead of the frozen manifest.  The
+    thumbnails in those payloads resolve through this same catalog, which is why
+    the duplicate view needs an exported index.
     """
 
-    def __init__(self, index: LoadedIndex, media_dir=None):
+    def __init__(self, index: LoadedIndex, media_dir=None, results=None):
         super().__init__(media_dir)
         self.lsh_index = index
+        self.results = results
 
     def media_resource(self, filename: str) -> tuple[Path, str] | None:
         path = self.lsh_index.thumbnail_file(filename)
@@ -461,11 +525,12 @@ class LshImageCatalog(ImageCatalog):
 
 
 def build_lsh_provider(index_dir, *, media_dir=None, probes: int = 0,
-                       extractor=None) -> tuple[LSHSearchProvider, LshImageCatalog]:
+                       extractor=None, results=None
+                       ) -> tuple[LSHSearchProvider, LshImageCatalog]:
     """Open an export directory and return ``(provider, catalog)`` for ``create_app``."""
     index = LoadedIndex(index_dir)
     provider = LSHSearchProvider(
         index, extractor=extractor,
         retriever=SimHashCandidateRetriever(index, probes=probes),
     )
-    return provider, LshImageCatalog(index, media_dir)
+    return provider, LshImageCatalog(index, media_dir, results=results)

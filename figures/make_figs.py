@@ -328,7 +328,7 @@ def fig_e11(results: Path, out: Path) -> list[Path]:
                          color="#aaaaaa", linewidth=1.0)
             axes[1].plot(span, span, linestyle="-", color="#dddddd", linewidth=1.0)
 
-    axes[0].set_xlabel("cosine threshold tau")
+    axes[0].set_xlabel("similarity threshold tau (hamming family: score = 1 - d/64)")
     axes[0].set_ylabel("cluster purity")
     axes[0].set_title("E11 purity vs tau (chaining at low tau)", fontsize=9)
     axes[0].set_ylim(0, 1.05)

@@ -651,8 +651,11 @@ class ProviderTest(ExportedFixture):
 
     def test_serialised_outcome_matches_the_api_contract(self):
         payload = self.build([0]).search(self.query_for(0), 3).to_dict("req-1")
-        self.assertEqual(set(payload), {"request_id", "status", "source", "results"})
+        # C-6 adds the optional candidate_count; the four contract keys stay.
+        self.assertEqual(set(payload), {"request_id", "status", "source", "results",
+                                        "candidate_count"})
         self.assertEqual((payload["status"], payload["source"]), ("ready", "lsh"))
+        self.assertIsInstance(payload["candidate_count"], int)
         for hit in payload["results"]:
             self.assertEqual(set(hit), {"rank", "image_id", "thumbnail_url", "cosine_score"})
             self.assertIsInstance(hit["cosine_score"], float)

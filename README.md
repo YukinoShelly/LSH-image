@@ -35,7 +35,7 @@
 
 ### 尚未实现
 
-演示实验看板与去重接口读真实结果（C-6）、E10 重排模式对比、E12 MapReduce 对照、A 侧的 E6/E9/E13，以及报告章节（B 的「分布式设计」、A-9、C-9）。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
+E10 重排模式对比、E12 MapReduce 对照、A 侧的 E6/E9/E13，以及报告章节（B 的「分布式设计」、A-9、C-9）。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
 
 ## 本地运行
 
@@ -50,12 +50,17 @@ python -m demo.app --host 127.0.0.1 --port 5000
 
 打开[检索首页](http://127.0.0.1:5000/)，点击“一键试搜样例”，也可以上传[同一张查询图](demo/media/query-hit.png)。两种输入的首张结果均为 `ref-02`。进入近重复视图可在同一画框查看原图与裁剪调色后的变体。
 
-接入真实索引（Holidays + Caltech-256 的 S 档，需要 `~/data` 与 `~/results` 下的离线产物），在同一个页面得到真实 Top-k：
+接入真实索引（Holidays + Caltech-256 的 S 档，需要 `~/data` 与 `~/results` 下的离线产物），在同一个页面得到真实 Top-k、真实近重复簇与实验曲线：
 
 ```bash
 python -m demo.export_index --algo simhash --tier S     # 约 6 秒，导出到 ~/results/demo_index_simhash_s
-python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s
+python -m experiments.e11_cc --algo mih --thresholds 0.875,0.90625,0.9375 \
+    --write-clusters 0.875                              # 让去重视图有簇可读（约 5 分钟）
+python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s \
+    --results-dir ~/results                             # m 滑块、真实簇、ECharts 看板
 ```
+
+`--results-dir` 需要同时给 `--index-dir`（簇里的缩略图只有导出的索引能提供）；不给任何参数时仍是仓库内的固定样例演示，页面与接口与之前完全一致。
 
 ## 接口
 
