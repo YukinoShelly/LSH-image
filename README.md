@@ -92,6 +92,7 @@ python tests/http_read_views_smoke.py --base-url http://127.0.0.1:5000 --output 
 ## 文档
 
 - [开发手册 v3.0](docs/LSH图像检索-开发手册v3.0.md)
+- [分布式设计（B-10 报告章节）](docs/报告-分布式设计.md)
 - [数据与产物的路径约定](docs/路径约定.md)
 - [API 契约与错误码](demo/contract/api_contract.md)
 - [检索适配器与浏览器测试](demo/contract/provider_integration.md)
