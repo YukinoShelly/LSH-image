@@ -1,770 +1,186 @@
-# 图像检索与近重复检测算法设计
+# 图像检索与近重复检测的算法设计
 
-本文记录待实现的 Spark RDD 检索流程、算法选择及评测方案。当前可运行版本使用固定样例。文中的目录结构、代码片段和实验目标用于规划后续实现。
+图像检索先用哈希签名缩小候选集，再对候选向量计算精确余弦。近重复检测还需要判断两张图片是否来自同一原图。对于裁剪、压缩和复杂变换，模型分别利用全局向量、感知哈希和局部图块的位置关系。
 
-## 1. 目标与验收标准
+[开发手册](LSH图像检索-开发手册v3.0.md)列出了各模块、数据格式和运行命令。本文解释候选生成、参数选择以及如何读懂不同实验中的召回率。
 
-### 1.1 要解决的问题
+## 1. 特征空间与检索基线
 
-- **检索**：给一张查询图，从几万到十几万张图的库里返回 Top-k 相似图（基准：INRIA Holidays，加干扰图）。
-- **近重复检测**：找出库内被裁剪、压缩、调色过的副本，并把它们聚成簇（基准：INRIA Copydays，加干扰图）。
-- **要回答的算法问题**：
-  - 三族 LSH 的碰撞概率怎么来；
-  - (b, r) 怎么选；
-  - 召回和候选数能否事先**理论预测**，预测和实测差多少；
-  - 分布式成本（Shuffle、倾斜、并行度）花在哪里。
+在 [E1 的 S 档模型对照](../results/e01_feature_selection.csv)中，DINOv2 ViT-S/14、CLIP ViT-B/32、ResNet-50 + GeM 的全排序 mAP 分别为 0.8695、0.8388、0.8043。后续检索使用 DINOv2 的 384 维全局向量。
 
-### 1.2 验收指标（目标值，以实测为准）
+### PCA 白化
 
-| 指标 | 定义 | 目标 |
-|---|---|---|
-| 特征上限 mAP（Holidays） | 暴力余弦检索的 mAP | 在相同查询集上比较候选特征，记录各自实测 mAP |
-| **LSH mAP 损失** | 暴力 mAP − LSH+重排 mAP | **≤ 0.01** |
-| LSH Recall@100 | LSH 候选中覆盖暴力 Top-100 的比例 | ≥ 0.95 |
-| 候选率 | 平均候选数 / 库大小 | ≤ 5%（库 ≥ 5 万时） |
-| 近重复（Copydays，crop+jpeg） | Precision ≥ 0.95 时的 Recall | ≥ 0.90（strong 攻击单独报告） |
-| 理论预测误差 | 预测召回 / 候选数 vs 实测 | 相对误差 ≤ 10%，偏差来源要能解释 |
-
-暴力余弦排序作为同一特征下的检索基线。若候选集覆盖全部真实 Top-k，使用相同的余弦分数与并列处理规则重排后，即可复现基线的 Top-k。第 5 节评估特征，第 6 节评估分带与多探针对候选召回的影响。
-
----
-
-## 2. 总体架构
-
-```mermaid
-flowchart TD
-    A["原始图像 Holidays / Copydays / 干扰集"] --> B["预处理: EXIF 转正 + 缩放 + 打包 Parquet(id, group, bytes)"]
-    B --> C["mapPartitions 特征提取: 深度全局特征 + pHash"]
-    C --> D["分布式 PCA 白化 (treeAggregate 协方差) + L2 归一化"]
-    D --> E1["SimHash 签名"]
-    D --> E2["MinHash 签名 (多重集展开)"]
-    C --> E3["pHash 多索引分段"]
-    E1 --> F["flatMap 分带 → partitionBy 建索引 (Shuffle 1)"]
-    E2 --> F
-    E3 --> F
-    F --> G1["批量查询: 查询带键 join 索引 (Shuffle 2) → distinct"]
-    G1 --> H1["精确余弦重排 Top-k (broadcast 特征 或 join 特征 Shuffle 3)"]
-    H1 --> I1["mAP / Recall / 候选率"]
-    F --> G2["自连接: 桶内生成候选对(截断大桶) → distinct"]
-    G2 --> H2["校验 → 边 → 迭代连通分量"]
-    H2 --> I2["近重复簇 / P-R"]
-    F --> J["导出桶表 → Flask Demo 在线查询"]
-```
-
-Spark 离线提取特征、构建索引、批量查询并评测。Flask 加载导出的桶表和特征，响应在线查询。
-
----
-
-## 3. 技术栈与环境
-
-### 3.1 版本矩阵
-
-| 组件 | 版本 | 用途 |
-|---|---|---|
-| OS | **WSL2 Ubuntu 22.04**或 Linux 虚拟机 | Windows 原生跑 PySpark 需要 winutils，Standalone 启动脚本也只有 bash 版，**不建议原生 Windows** |
-| Java | OpenJDK 17 | Spark 运行时 |
-| Spark | 3.5.x（`pip install pyspark==3.5.*` 并下载同版本二进制包用于 Standalone） | 计算框架 |
-| Python | 3.10 / 3.11 | 主语言 |
-| NumPy / Pandas / PyArrow | 最新稳定版 | 分区内向量运算、Parquet 读写 |
-| PyTorch + torchvision（CPU 版即可，有 GPU 更好） | 2.x | **仅用于特征提取** |
-| Pillow / opencv-python-headless | 最新 | 图像解码、增强、pHash（手写 DCT） |
-| Flask + ECharts | 3.x / 5.x | Demo 与实验看板 |
-| matplotlib | 最新 | 报告图表 |
-| 仅作对照（不进主流程） | datasketch、imagehash、faiss-cpu、scikit-learn、Spark MLlib LSH | 单元测试交叉验证 |
-
-`requirements.txt` 参考：
+设每行 `x` 是一个已归一化的图像向量。拟合白化矩阵时只选取干扰图，避免将 Holidays 查询和正例用于训练。每个分区计算样本数、向量和及矩阵乘积，随后用 `treeReduce` 分别求和。
 
 ```text
-pyspark==3.5.*
-numpy
-pandas
-pyarrow
-pillow
-opencv-python-headless
-torch
-torchvision
-pyyaml
-requests
-tqdm
-matplotlib
-flask
-# ---- 仅测试/对照 ----
-datasketch
-imagehash
-faiss-cpu
-scikit-learn
-pytest
+n = Σ nᵢ
+s = Σ Xᵢᵀ 1
+S = Σ Xᵢᵀ Xᵢ
+μ = s / n
+C = S / n − μ μᵀ
+C = U Λ Uᵀ
+P = U[:, :D] · diag(1 / sqrt(max(λⱼ, 0) + ε))
+z = L2((x − μᵀ) P)
 ```
 
-### 3.2 "手写"边界
+[白化实现](../features/whiten.py)按特征值降序取前 `D = 256` 个方向，`ε = 10⁻⁶`。特征向量的正负号由绝对值最大的分量确定。查询和图库复用 `μ`、`P`，最终的点积等于余弦相似度。
 
-| 允许使用库 | 必须手写 |
-|---|---|
-| 图像解码、预训练网络前向（特征提取属于预处理） | PCA 白化的分布式协方差统计 |
-| NumPy 做分区内矩阵乘法 | SimHash / MinHash / Bit-sampling 签名、分带、建桶、多探针 |
-| DataFrame **仅用于** Parquet 读写 | 批量查询 join、候选去重、重排、Top-k |
-| MLlib / datasketch / FAISS / sklearn **仅用于**正确性对照 | 连通分量、评测指标、Spark 指标采集 |
+白化会改变近邻顺序。[同批消融](../results/metrics_e01.csv)中，S 档 mAP 从 0.8699 升至 0.8721，M 档从 0.8520 降至 0.8502。因此衡量哈希损失时，应对同一批白化向量做暴力检索。
 
-### 3.3 Spark 运行模式
+### 暴力检索
 
-- **开发调试**：`local[*]`。
-- **分布式实验**：单机 Standalone，1 Master + 2 Worker，每个 Worker 分 `cores = 物理核数 / 2`。启动命令：
+[eval/brute_force.py](../eval/brute_force.py) 按查询分块计算 `X_query @ X_gallery.T`，排除查询自身后排序。默认每批 64 个查询，保存前 100 名的 ID 和分数，并分别记录查询与标注正例、随机库图的余弦分布。`--faiss` 用 `IndexFlatIP` 对照近邻集合。
 
-```bash
-$SPARK_HOME/sbin/start-master.sh
-SPARK_WORKER_INSTANCES=2 SPARK_WORKER_CORES=4 SPARK_WORKER_MEMORY=6g \
-  $SPARK_HOME/sbin/start-worker.sh spark://localhost:7077   # 一条命令起 2 个 Worker
-# 浏览器打开 http://localhost:8080 确认 2 个 Worker 均为 ALIVE
-```
+## 2. SimHash 与分带
 
-- 公共配置（`conf/spark.yaml`，由代码读取）：
+### 单比特碰撞
 
-```python
-spark = (SparkSession.builder.appName("lsh-image")
-         .master(cfg.master)                          # local[*] 或 spark://localhost:7077
-         .config("spark.driver.memory", "6g")
-         .config("spark.executor.memory", "5g")
-         .config("spark.executorEnv.PYTHONHASHSEED", "0")   # 固定 Python 哈希种子
-         .config("spark.eventLog.enabled", "true")          # 留存 Stage/Shuffle 指标
-         .config("spark.eventLog.dir", "file:///tmp/spark-events")
-         .getOrCreate())
-sc = spark.sparkContext
-```
-
----
-
-## 4. 数据
-
-### 4.1 数据集与角色
-
-| 数据集 | 规模 | 角色 | 获取 |
-|---|---|---|---|
-| **INRIA Holidays** | 1,491 张 / 500 组（每组首张为查询） | **检索主基准**（mAP） | HF 镜像：https://huggingface.co/datasets/galilai-group/INRIA-holidays ；原始页：http://lear.inrialpes.fr/~jegou/data.php（可能已迁移） |
-| **INRIA Copydays** | 157 张原图 + 裁剪 / JPEG / strong 攻击变体 | **近重复主基准** | HF 镜像：https://huggingface.co/datasets/galilai-group/INRIA-CopyDays |
-| Caltech-256 | 30,607 张 | 干扰图（必需） | https://data.caltech.edu/records/nyy15-4j048 |
-| MIRFLICKR-25K | 25,000 张 | 干扰图（必需，Flickr 生活照，与 Holidays 风格接近） | https://press.liacs.nl/mirflickr/ |
-| COCO train2017 | 118,287 张（约 18 GB） | 干扰图（扩展档，有时间再下） | https://cocodataset.org/#download |
-| 合成特征 | 10⁶ 条 | **只用于性能/规模曲线**，不评准确率 | 由真实特征加扰动生成（4.3 节） |
-
-**规模档位**：
-
-| 档位 | 组成 | 规模 |
-|---|---|---|
-| S | Holidays + Copydays + Caltech-256 | 约 3.5 万 |
-| M | S + MIRFLICKR-25K | 约 6 万 |
-| L | M + COCO train2017 | 约 18 万 |
-| XL | 合成特征 | 10⁶，仅测性能 |
-
-### 4.2 预处理规范
-
-1. **转正**：先用 `PIL.ImageOps.exif_transpose`。Holidays 里有不少侧躺的图，如果找到人工转正版（rotated/upright 版本）就优先使用；找不到的话，查询端用 4 方向（0/90/180/270°）提特征并取最大相似度（见 5.3 节）。
-2. **缩放**：短边缩到 256 后再存，L 档的磁盘占用可控制在约 5 GB。
-3. **打包**：所有图片打包成 Parquet，字段为 `id:long, src:string, group:int, is_query:bool, bytes:binary`，每个文件 128～256 MB。**避免 `binaryFiles` 直接读大量小文件**（报告里可以联系 HDFS 小文件问题）。
-4. **ground truth**：
-   - Holidays：文件名前 4 位是组号，末两位为 `00` 的是查询图，同组其余图为正例；
-   - Copydays：变体与原图同组；
-   - 干扰图一律设 `group = -1`。
-5. **id 规则**：`id = 数据集前缀 × 10^7 + 序号`，全局唯一的 long，方便做整数键。
-
-### 4.3 规模合成（只测性能）
+从标准多元正态分布独立抽取法向量 `w`，令 `h(x) = 1[wᵀx ≥ 0]`。对单位向量 `x` 和 `y`，记 `s = xᵀy`，夹角 `θ = arccos(s)`。法向量在两向量张成的平面内方向均匀。使投影符号相反的两个扇区总角度为 `2θ`，因此
 
 ```text
-对 L 档的真实白化特征 X（约 18 万 × 256）：
-  x' = normalize(x + σ·ε),  ε ~ N(0, I)，σ 取 0.3～0.5
-重复生成到 10⁶ 条，并保证每个原向量的副本数 ≤ 5，避免产生人造巨桶
+P[h(x) ≠ h(y)] = θ / π
+p(s) = P[h(x) = h(y)] = 1 − arccos(s) / π
 ```
 
-报告中注明："XL 档只用于时间、Shuffle 随规模变化的曲线，不参与准确率评估。"
+### 分带候选概率
 
----
-
-## 5. 特征层
-
-### 5.1 主特征选型（D2 用小实验决定，按 Holidays 暴力 mAP 选）
-
-| 候选 | 维度 | 获取方式 | 备注 |
-|---|---|---|---|
-| **DINOv2 ViT-S/14**（默认首选） | 384 | `torch.hub.load('facebookresearch/dinov2', 'dinov2_vits14')` | 自监督特征，实例检索能力强；CPU 计算量与 ResNet-50 相当 |
-| ResNet-50 + GeM 池化（p=3） | 2048 | torchvision ImageNet 权重，去掉 fc 层，对最后的卷积特征图做 GeM | 经典检索基线，输出非负 |
-| CLIP ViT-B/32 | 512 | open_clip | 语义性强，对"同一地点"类检索可能偏语义 |
-
-**选型流程**：在 Holidays（1,491 张）上对每个候选做 "提特征 → L2 → 暴力余弦 → mAP"，每个候选约 5～10 分钟（CPU），选 mAP 最高的。**之后整个项目固定使用这一个特征。**
-
-### 5.2 后处理：分布式 PCA 白化
+将 `b·r` 位签名切为 `b` 带，每带 `r` 位。对于独立超平面，同一带全部相同的概率为 `p(s)^r`。只要有一带相同就成为候选，因此单探针候选概率为
 
 ```text
-x ← L2(x)
-μ = mean(x),  C = E[(x−μ)(x−μ)ᵀ]          ← RDD treeAggregate 分布式求和
-C = U Λ Uᵀ（在 driver 端用 numpy.linalg.eigh 分解）
-P = U_D · Λ_D^(−1/2)                      取前 D 维（D = 256）
-x̂ = L2((x − μ) · P)
+P_cand(s) = 1 − (1 − p(s)^r)^b
 ```
 
-- **白化在干扰集上学习**（Caltech + MIRFLICKR），**不能用 Holidays 学**，否则会有数据泄漏。
-- 白化之后特征以 0 为中心，SimHash 碰撞概率才有区分度（未中心化时每位的碰撞概率都 ≥ 0.5）。
-- 文献表明白化通常能明显提升检索 mAP（Jégou & Chum 2012；Radenović 2018），**需要做消融对比**。
+固定 `r` 增加带数可以提高命中率，同时增加索引条目。固定 `b` 增加每带位数则会降低碰撞概率。常用的近似转折点 `b^(−1/r)` 表示单比特碰撞概率，换算成余弦需用 `s = cos(π(1−p))`。
 
-### 5.3 准确率增强（按性价比排序，都要做消融）
+下表列出给定余弦值时成为候选的理论概率。[单元测试](../tests/test_params.py)逐项核对这组数值。
 
-| 手段 | 做法 | 成本 |
-|---|---|---|
-| PCA 白化 | 见 5.2 | 低 |
-| 多尺度特征 | 输入缩放 {1, 1/√2, √2}，三个特征取平均后再 L2 | 特征提取时间 ×3（只对 Holidays/Copydays 和干扰集的子集做也可以） |
-| 查询端 4 方向 | 查询图旋转 0/90/180/270° 各算一次相似度，取最大值 | 查询 ×4，库端不变 |
-| αQE 查询扩展 | 用 Top-n（n = 2～5）结果按相似度^α 加权与查询平均，重新检索一次 | 查询 ×2 |
-| 精确重排 | LSH 候选按精确余弦排序 | 必做 |
+| (b, r) | 签名位数 | s = 0 | s = 0.5 | s = 0.6 | s = 0.7 | s = 0.8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| (16, 8) | 128 | 0.061 | 0.471 | 0.634 | 0.804 | 0.938 |
+| (32, 8) | 256 | 0.118 | 0.720 | 0.866 | 0.961 | 0.996 |
+| (32, 10) | 320 | 0.031 | 0.429 | 0.626 | 0.831 | 0.967 |
+| (64, 10) | 640 | 0.061 | 0.674 | 0.860 | 0.971 | 0.999 |
+| (64, 12) | 768 | 0.016 | 0.391 | 0.621 | 0.859 | 0.985 |
+| (128, 12) | 1,536 | 0.031 | 0.629 | 0.856 | 0.980 | 1.000 |
 
-### 5.4 辅助特征：pHash（近重复专用）
+### 参数选择
 
-- 手写 DCT pHash：缩到 32×32 灰度 → 2D-DCT → 取左上 8×8 → 以中位数二值化，得到 64 bit，存成 `long`。
-- 用 `imagehash.phash` 对照，单元测试要求逐位一致率 ≥ 99%（插值实现上的差异允许少量不一致）。
-- 用途：Copydays 上"便宜但不鲁棒"的基线，以及多索引哈希的精确检索演示。
+[E2](../experiments/e02_simhash_params.py) 扫描 `b ∈ {16, 32, 64, 128}` 和 `r ∈ {8, 10, 12, 14}`。对 `pos_cos` 中的标注正例对计算候选概率的均值，得到预计正例召回率 `R̂`。在 `all_cos_sample` 的随机库图上做同样的计算，得到预计候选率 `Ĉ`。
 
-### 5.5 分布式特征提取
+[理论网格](../results/params_grid_s.csv)中的 `feasible` 只检查预计正例召回是否达到设定下限，默认 95%。在满足该条件的配置中，`(128, 10)` 的预计候选率最低。其预计正例召回率为 96.22%，候选率为 12.57%。[S 档 Spark 实测](../results/e02_measured_s.csv)分别为 95.53% 和 12.63%。两种估计的权重略有不同，理论值对图片对平均，实测值先计算每个查询的正例覆盖比例，再对查询平均。
 
-```python
-def extract_partition(rows):
-    import torch, io
-    from PIL import Image, ImageOps
-    torch.set_num_threads(1)                     # 每个 task 只用 1 线程，避免与 Spark 并行冲突
-    model = load_model()                         # 每个分区只加载一次模型
-    batch_ids, batch_imgs = [], []
-    for r in rows:
-        img = ImageOps.exif_transpose(Image.open(io.BytesIO(r.bytes))).convert("RGB")
-        batch_ids.append(r.id); batch_imgs.append(preprocess(img))
-        if len(batch_ids) == 32:
-            yield from infer(model, batch_ids, batch_imgs); batch_ids, batch_imgs = [], []
-    if batch_ids:
-        yield from infer(model, batch_ids, batch_imgs)
+### 多探针
 
-feats = images_df.rdd.repartition(cfg.n_parts).mapPartitions(extract_partition)  # -> (id, np.float32[d])
-```
+[probe_keys](../lsh/multiprobe.py) 在每带内选取投影绝对值最小的 `m` 个位置。每次只翻转原码的一位，连同原码共查询 `1+m` 个桶。对 `b = 128`、`m = 2` 的查询，共生成 384 个键，图库仍只为每张图片保留 128 条索引记录。每个桶键的高位保存带号，低位保存带码，即 `(band << r) | code`。
 
-- L 档（约 18 万张）在 8 核 CPU 上估计需要 2～3 小时，**安排夜间跑**，结果落盘为 `features/*.parquet`。
-- 降级方案：如果 Spark 内跑 torch 不稳定，就用同一套函数写成单机多进程脚本离线提取，报告里如实说明。
+额外探针与原码相关，不能将其视作独立带代入上面的公式。实测网格包含 `m = 0, 1, 2` 共 48 组配置。在正例召回率至少为 95% 的配置中，[S 档](../results/e02_probe_grid_s.csv)最低候选率为 6.76%（128 带、12 位、1 个额外探针），[M 档](../results/e02_probe_grid_m.csv)为 9.81%（128 带、12 位、2 个额外探针）。
 
----
+[E3 的端到端对照](../results/metrics_e03.csv)固定 M 档的分带参数为 128 带、每带 10 位。额外探针从 0 增至 2 时，候选率从 12.53% 增至 32.30%，重排结果与暴力前 100 名的重合率从 70.99% 升至 94.26%。下图中间一列使用这一重合率，前面的 E2 则按标注正例统计召回。
 
-## 6. 算法层：三族 LSH
+![M 档 128 带、每带 10 位时的 mAP、前 100 名重合率和候选率](../figures/fig_e03_probes_m.png)
 
-### 6.1 通用框架：分带（AND-OR 构造）
+## 3. 两种汉明距离筛选
+
+**桶内二次筛选。** [二次筛选实验](../experiments/e03_binary_filter.py)用 `(b, r, m) = (128, 8, 1)` 生成候选，再用独立的 4,096 位签名按汉明距离排序，最多选 `⌊N/20⌋` 张做余弦重排。M 档原始候选率为 [63.12%](../results/e03_binary_filter.csv)，每次至多重排 2,854 张。这个上限控制余弦计算量，无法减少第一步读取的桶条目。
+
+**全库签名筛选。** [AngularIndex](../lsh/angular.py) 将 `K` 位投影符号压缩成 64 位整数数组。查询时逐行异或并统计置位数，保留距离不超过 `⌊0.45K⌋` 的签名。`K = 1,280` 时每条签名占 160 字节，半径为 576。相似度越高，两个签名之间的预期汉明距离 `K·arccos(s)/π` 越小。
+
+[默认种子的 M 档记录](../results/e03_angular.csv)中，每次查询扫描全部 57,098 条签名，平均 1,446.2 张图片进入精排，覆盖暴力前 100 名的 99.894%。[Spark 版本](../results/e03_angular_spark.csv)在相同种子下与本地实现的 500 组 Top-100 均相符。比较检索开销时应同时报告扫描量和重排量。
+
+## 4. MinHash 与广义 Jaccard
+
+白化向量含有负分量。[MinHash 实现](../lsh/minhash.py)将正负分量分开，按总质量 `Q = 1,000` 量化，再把每个整数计数展开为一组互不相同的元素。
 
 ```text
-签名长度 k = b · r：分成 b 个带，每带 r 位/行
-单个哈希函数的碰撞概率为 p(s)
-带内全部相同（AND）：p^r
-任一带相同即成为候选（OR）：P_cand(s) = 1 − (1 − p(s)^r)^b
-近似阈值：t ≈ (1/b)^(1/r)
+v = [max(z, 0), max(−z, 0)]
+cⱼ = round(Q · vⱼ / Σ v)
+S(z) = { j · (Q + 1) + t  |  1 ≤ t ≤ cⱼ }
 ```
 
-### 6.2 SimHash / 随机超平面 LSH（主线，对应余弦）
+同一维上的元素从 1 连续编号，两个集合的交集在该维有 `min(cⱼ, dⱼ)` 个元素，并集有 `max(cⱼ, dⱼ)` 个。因此集合 Jaccard 等于量化计数向量的广义 Jaccard。
 
 ```text
-w_i ~ N(0, I_D),  h_i(x) = 1[w_iᵀx ≥ 0]
-P[h_i(x) = h_i(y)] = 1 − θ(x, y)/π,   θ = arccos(cos(x, y))      (Charikar 2002)
+J = Σ min(cⱼ, dⱼ) / Σ max(cⱼ, dⱼ)
+sigᵢ(z) = min { (aᵢ e + bᵢ) mod (2³¹ − 1)  |  e ∈ S(z) }
 ```
 
-**推导要点（写进报告）**：随机超平面把 x、y 分到两侧的概率，等于该超平面法向量的投影落在两向量夹角所对应的扇区内的概率，即 θ/π。
-
-**参数的理论表**（白化后随机对的 cos ≈ 0，即 p = 0.5）：
-
-| (b, r) | k | 随机对候选率 | cos 0.5 | cos 0.6 | cos 0.7 | cos 0.8 |
-|---|---|---|---|---|---|---|
-| (16, 8) | 128 | 6.1% | 0.471 | 0.634 | 0.804 | 0.938 |
-| (32, 8) | 256 | 11.8% | 0.720 | 0.866 | 0.961 | 0.996 |
-| (32, 10) | 320 | 3.1% | 0.429 | 0.626 | 0.831 | 0.967 |
-| (64, 10) | 640 | 6.1% | 0.674 | 0.860 | 0.971 | 0.999 |
-| (64, 12) | 768 | 1.6% | 0.391 | 0.621 | 0.859 | 0.985 |
-| (128, 12) | 1536 | 3.1% | 0.629 | 0.856 | 0.980 | 1.000 |
-
-**参数选择方法（核心分析点）**：
-
-1. 在 S 档上用暴力检索求出：每个查询与其真实 Top-100 近邻的余弦分布 F_pos，以及与全库的余弦分布 F_all；
-2. 理论召回 `R̂(b,r) = E_{s~F_pos}[P_cand(s)]`，理论候选率 `Ĉ(b,r) = E_{s~F_all}[P_cand(s)]`；
-3. 在网格 r ∈ {8, 10, 12, 14}、b ∈ {16, 32, 64, 128} 上，**取满足 R̂ ≥ 0.95 且 Ĉ 最小的 (b, r)**；
-4. 实测 R 和 C，与预测值画在同一张图上（"理论 vs 实测"图是报告里最有分量的图之一）。
-
-**多探针（Multi-probe，提召回不加表）**：对每个带，找出该带 r 位中 |w_iᵀx| 最小（最接近超平面、最可能翻转）的 m 位，逐个翻转生成 m 个额外探测键。每次查询的探测数从 b 变为 b·(1+m)。实验 m ∈ {0, 1, 2}，对比"加带 vs 加探针"的成本：加带会增大索引和 Shuffle，加探针只增加查询端的工作量。
-
-### 6.3 MinHash（保留，对应广义 Jaccard）
-
-**把实向量变成集合（多重集展开）**：
-
-```text
-非负化：v = [max(x̂,0), max(−x̂,0)]（2D 维）；若用 ResNet-GeM 原始特征则天然非负，可省去此步
-量化：c_j = round(Q · v_j / Σv)，Q = 1000
-集合：S(x) = {(j, t) : 1 ≤ t ≤ c_j}，编码为整数 e = j · Q_max + t
-性质：|S(x) ∩ S(y)| = Σ min(c_x, c_y)，|S(x) ∪ S(y)| = Σ max(c_x, c_y)
-    ⇒ J(S(x), S(y)) = Σmin / Σmax = 广义 Jaccard（加权 Jaccard）
-```
-
-**签名**：
-
-```text
-h_i(e) = (a_i · e + b_i) mod p,  p = 2^31 − 1，a_i ∈ [1, p)，b_i ∈ [0, p)
-sig_i(x) = min_{e ∈ S(x)} h_i(e)
-P[sig_i(x) = sig_i(y)] = J(x, y)        (Broder 1997)
-Ĵ = (1/k) Σ 1[sig_i(x) = sig_i(y)],  E[Ĵ] = J,  Var[Ĵ] = J(1 − J)/k
-```
-
-- **分析点 1**：画出 k ∈ {32, 64, 128, 256} 时估计误差与理论标准差 sqrt(J(1−J)/k) 的对照。
-- **分析点 2（相似度失配）**：评测的 ground truth 用的是余弦，而 MinHash 逼近的是广义 Jaccard。要分别报告"MinHash 相对 Jaccard-暴力 Top-k 的召回"和"相对余弦-暴力 Top-k 的召回"，用这个差值解释 MinHash 为什么不如 SimHash（或者结论相反）。这个分析正是"两族对决"的价值所在。
-- **参数**：广义 Jaccard 的取值普遍比余弦低，r 取 3～6，b 用 6.2 节同样的方法来选。
-
-### 6.4 Bit-sampling + 多索引哈希（对应 pHash 汉明距离，近重复专用）
-
-```text
-Bit-sampling：h_i(x) = x[随机位 i]，P[碰撞] = 1 − d_H(x, y)/64
-多索引哈希（鸽笼原理）：64 位切成 m+1 段，若 d_H ≤ m，则至少有一段完全相同
-    ⇒ 对 d_H ≤ m 的查询召回 = 100%（精确）
-```
-
-- 取 m = 7，即 8 段 × 8 位，配合 6.2 节的概率型 LSH 做"**精确 vs 近似**"对照。
-- 局限要写清楚：64 位容量有限，随机对每段的碰撞率为 1/256，库到 10⁶ 级时候选数会急剧上升。
-
-### 6.5 复杂度与通信量
-
-| 环节 | 计算量 | Shuffle 记录数 |
-|---|---|---|
-| SimHash 签名 | O(n · k · D) | 0 |
-| MinHash 签名 | O(n · k · Q) | 0 |
-| 建索引（分带 + partitionBy） | O(n · b) | n · b |
-| 批量查询 | O(q · b(1+m)) 次探测 + O(Σ 候选) 次重排（每次 O(D)） | q · b(1+m) + 匹配对数 |
-| 自连接候选对 | Σ_桶 \|B\|²/2（截断大桶后有上界） | 候选对数 |
-| 暴力检索（对照） | 单查询 O(n · D)；全对 O(n² · D) | — |
-
-**候选数理论预测**：`E[候选对数] = Σ_{i<j} P_cand(s_ij)`。用 S 档上抽样得到的相似度直方图做数值积分，与实测比较。
-
----
-
-## 7. 分布式实现：RDD 算子链与关键代码
-
-### 7.1 Stage 与 Shuffle 全景
-
-| # | 算子 | 依赖 | 说明 |
-|---|---|---|---|
-| 1 | `mapPartitions(extract)` | 窄 | 特征提取 |
-| 2 | `mapPartitions(stats) → treeReduce` | 窄 + 树形聚合 | 白化统计（结果直接回到 driver，不经过 Shuffle） |
-| 3 | `mapPartitions(sign)` → `flatMap(band_keys)` | 窄 | 签名、分带 |
-| 4 | `partitionBy(P).cache()` | **宽（Shuffle 1）** | 建索引，之后复用 |
-| 5 | 查询端 `flatMap → partitionBy(P)` → `join(index)` | **宽（Shuffle 2，只 shuffle 查询端）** | 索引已按同一分区器分区，形成 co-partitioned join |
-| 6 | `distinct` | 宽 | (qid, id) 跨带去重 |
-| 7 | 重排：`groupByKey(qid)` + broadcast 特征；或 `join(feats)` | 宽（Shuffle 3） | 库特征 ≤ 约 200 MB 时用 broadcast，否则用 join，**两种都测** |
-| 8 | 自连接：`groupByKey(bandKey)` → `flatMap(pairs)` → `distinct` | 宽 | 近重复模式 |
-| 9 | 连通分量迭代 `join + reduceByKey(min)` | 宽（每轮） | 体现 Spark 迭代计算的优势 |
-
-### 7.2 分布式 PCA 白化
-
-```python
-def part_stats(it):
-    X = np.asarray([v for _, v in it], dtype=np.float64)
-    if X.size == 0:
-        return
-    yield (X.shape[0], X.sum(0), X.T @ X)
-
-n, s, S = (train_feats.mapPartitions(part_stats)
-           .treeReduce(lambda a, b: (a[0] + b[0], a[1] + b[1], a[2] + b[2]), depth=2))
-mu = s / n
-C = S / n - np.outer(mu, mu)
-lam, U = np.linalg.eigh(C)
-idx = np.argsort(lam)[::-1][:D]
-P = U[:, idx] / np.sqrt(lam[idx] + 1e-6)
-bmu, bP = sc.broadcast(mu.astype(np.float32)), sc.broadcast(P.astype(np.float32))
-
-def whiten(v):
-    z = (v - bmu.value) @ bP.value
-    return z / (np.linalg.norm(z) + 1e-12)
-
-wfeats = feats.mapValues(whiten).cache()
-```
-
-### 7.3 SimHash 签名与分带键
-
-```python
-rng = np.random.default_rng(cfg.seed)
-bW = sc.broadcast(rng.standard_normal((D, B * R)).astype(np.float32))
-POW = (1 << np.arange(R)).astype(np.int64)
-
-def simhash_part(it):
-    rows = list(it)
-    if not rows:
-        return
-    ids = [i for i, _ in rows]
-    X = np.stack([v for _, v in rows])
-    proj = X @ bW.value                                       # n × (B·R)
-    codes = ((proj >= 0).reshape(-1, B, R) * POW).sum(-1)     # n × B，每带一个整数
-    for i, c in zip(ids, codes):
-        yield i, c
-
-def band_keys(codes):
-    # 整数键：带号放高位、带码放低位，避免字符串哈希的随机性
-    return [(b << R) | int(c) for b, c in enumerate(codes)]
-
-sigs = wfeats.mapPartitions(simhash_part)
-index = (sigs.flatMap(lambda kv: [(k, kv[0]) for k in band_keys(kv[1])])
-             .partitionBy(cfg.n_parts)          # Shuffle 1
-             .cache())
-```
-
-### 7.4 多探针键生成（查询端）
-
-```python
-def probe_keys(x, m):
-    proj = (x @ bW.value).reshape(B, R)
-    keys = []
-    for b in range(B):
-        bits = (proj[b] >= 0).astype(np.int64)
-        code = int((bits * POW).sum())
-        keys.append((b << R) | code)
-        for j in np.argsort(np.abs(proj[b]))[:m]:          # 最接近超平面的 m 位
-            keys.append((b << R) | (code ^ (1 << int(j))))
-    return keys
-```
-
-### 7.5 批量查询 + 重排（co-partitioned join）
-
-```python
-qkeys = (qfeats.flatMap(lambda kv: [(k, kv[0]) for k in probe_keys(kv[1], cfg.m)])
-               .partitionBy(cfg.n_parts))                       # 与 index 使用同一分区器
-cands = (qkeys.join(index)                                      # (key, (qid, id))，只 shuffle 查询端
-              .map(lambda kv: kv[1])
-              .distinct())                                      # 跨带 / 跨探针去重
-
-# 方案 1：库特征可 broadcast（S/M 档）
-bF = sc.broadcast(db_feat_dict)                                 # {id: vec}
-bQ = sc.broadcast(q_feat_dict)
-def rerank(kv):
-    qid, ids = kv
-    ids = list(ids)
-    M = np.stack([bF.value[i] for i in ids])
-    s = M @ bQ.value[qid]
-    top = np.argsort(-s)[:cfg.topk]
-    return qid, [(ids[t], float(s[t])) for t in top], len(ids)  # 同时返回候选数，用于统计候选率
-results = cands.groupByKey().map(rerank)
-
-# 方案 2：L 档改用 join：cands.map(swap).join(wfeats) → 按 qid 聚合打分
-```
-
-### 7.6 MinHash 签名（向量化）
-
-```python
-P31 = (1 << 31) - 1
-A = rng.integers(1, P31, K, dtype=np.int64)
-Bc = rng.integers(0, P31, K, dtype=np.int64)
-
-def minhash(v_nonneg):
-    c = np.round(Q * v_nonneg / v_nonneg.sum()).astype(np.int64)
-    j = np.repeat(np.arange(len(c)), c)                     # 维度号
-    t = np.arange(len(j)) - np.repeat(np.cumsum(c) - c, c)  # 维内序号
-    e = j * QMAX + t                                        # QMAX > max(c)，保证 e < 2^31
-    h = (A[:, None] * e[None, :] + Bc[:, None]) % P31       # K × |S|，乘积 < 2^62，不会溢出
-    return h.min(axis=1)
-# 分带键：(b, tuple(sig[b*r:(b+1)*r]))，整数元组的哈希是确定的
-```
-
-### 7.7 自连接（近重复）与倾斜控制
-
-```python
-buckets = index.groupByKey().mapValues(list)
-stats = buckets.map(lambda kv: len(kv[1]))              # 桶大小分布：P50 / P99 / max
-
-def pairs(kv, M=cfg.bucket_cap):
-    ids = sorted(kv[1])
-    if len(ids) > M:                                     # 截断大桶：类似倒排索引的停用词
-        return []                                        # 用累加器记录被截断的桶数和涉及的图数
-    return [(ids[i], ids[j]) for i in range(len(ids)) for j in range(i + 1, len(ids))]
-
-cand_pairs = buckets.flatMap(pairs).distinct()
-edges = cand_pairs.filter(lambda p: verify(p, bF, tau))   # 余弦 ≥ τ（或汉明 ≤ d）
-```
-
-**倾斜对策对比实验**（报告中做"优化前 / 后"对比）：
-
-1. 不处理（基线）；
-2. 截断大桶（M ∈ {200, 500, 1000}），量化召回损失；
-3. 自适应细分：对超过 M 的桶，在桶内再取额外 r' 位二次分桶，召回损失更小；
-4. 说明：预聚合（combiner）对"拼接桶列表"基本不减少数据量；简单加盐在相似连接中需要额外做子桶间的交叉比较，所以不采用。
-
-### 7.8 连通分量（近重复成簇）
-
-```python
-nbr = edges.flatMap(lambda e: [e, (e[1], e[0])]).partitionBy(P).cache()
-labels = nbr.keys().distinct().map(lambda v: (v, v))
-for it in range(30):
-    new = nbr.join(labels).map(lambda kv: (kv[1][0], kv[1][1])) \
-             .union(labels).reduceByKey(min)
-    changed = new.join(labels).filter(lambda kv: kv[1][0] != kv[1][1]).count()
-    labels = new.cache()
-    if it % 5 == 4:
-        labels.checkpoint()        # 截断血缘，防止 DAG 过长（需先 sc.setCheckpointDir）
-    if changed == 0:
-        break
-```
-
-- 要讨论**链式传递**问题（A~B、B~C，但 A 与 C 不相似）：对比阈值 τ 取不同值时簇的纯度，或者在簇内加中心点约束。
-- 报告中记录迭代轮数与图直径的关系。
-
-### 7.9 Spark 指标采集
-
-```python
-import requests
-base = "http://localhost:4040/api/v1/applications"
-app = requests.get(base).json()[0]["id"]
-stages = requests.get(f"{base}/{app}/stages").json()
-rows = [(s["stageId"], s["name"], s["numTasks"], s["executorRunTime"],
-         s["shuffleReadBytes"], s["shuffleWriteBytes"]) for s in stages]
-```
-
-每个实验跑完后自动写入 `results/metrics_<exp>.csv`。字段为：实验名、参数、规模、分区数、Worker 数、阶段耗时、Shuffle 读写字节、候选数、召回、mAP。
-
----
-
-## 8. 评测体系
-
-### 8.1 三层评估（报告里分开写）
-
-| 层 | 比较对象 | 指标 | 回答的问题 |
-|---|---|---|---|
-| ① 特征 | 暴力检索 vs 人工 ground truth | mAP（Holidays）、P/R（Copydays） | 特征的上限 |
-| ② LSH | LSH 候选 vs **同一特征**的暴力 Top-k | Recall@k、候选率、理论预测误差 | 近似损失了多少 |
-| ③ 端到端 | LSH + 重排 vs 人工 ground truth | mAP、mAP 损失 | 最终效果 |
-| ④ 成本 | — | 各 Stage 耗时、Shuffle 字节、查询吞吐 | 用多少代价换多少准确率 |
-
-### 8.2 指标定义
-
-```python
-def average_precision(ranked_ids, positives):
-    """ranked_ids：按得分降序排列，已排除查询自身；未进候选的正例视为排在最后，贡献为 0"""
-    hits, s = 0, 0.0
-    for rank, i in enumerate(ranked_ids, 1):
-        if i in positives:
-            hits += 1
-            s += hits / rank
-    return s / max(len(positives), 1)
-```
-
-- Holidays 的官方评测脚本使用插值 AP，报告中统一使用一种并注明（可参考 revisitop 的 `compute_map` 实现）。
-- Recall@k（LSH 层）= |LSH 候选 ∩ 暴力 Top-k| / k。
-- 近重复：在 τ 网格上画 P-R 曲线，报告 P ≥ 0.95 时的 R，以及 F1 最高时的阈值。
-- 统计严谨性：随机投影矩阵、哈希种子各取 5 个，报告均值 ± 标准差。
-
-### 8.3 暴力检索（ground truth 生成）
-
-- S/M 档：用 RDD 分块矩阵乘法（查询块广播，库按分区计算），同时用 `faiss.IndexFlatIP` 交叉验证结果一致。
-- 结果缓存到 `results/gt_topk_<档位>.npy`，所有实验共用。
-
----
-
-## 9. 实验矩阵（按优先级）
-
-| 优先级 | 实验 | 设置 | 产出图表 |
-|---|---|---|---|
-| **Must** | E1 特征选型 + 消融 | 3 个候选特征；± 白化、± 多尺度、± 4 方向、± αQE | 特征 mAP 表（消融表） |
-| **Must** | E2 SimHash 参数 | (b, r) 网格 × m ∈ {0, 1, 2} | S 曲线；**理论 vs 实测的召回 / 候选率**；召回-候选率 Pareto 图 |
-| **Must** | E3 端到端准确率 | 最优参数 × S/M 档 | 暴力 mAP vs LSH mAP；mAP 损失 |
-| **Must** | E4 规模 | S → M → L →（XL 合成） | 时间-规模、Shuffle-规模曲线 |
-| **Must** | E5 并行度 | 分区数 {4, 8, 16, 32} × Worker {1, 2} | 加速比、并行效率 E_p = T₁/(p·T_p)、Task 数 |
-| **Should** | E6 MinHash 对决 | k ∈ {32…256}、(b, r) 网格 | 估计误差 vs 理论方差；SimHash vs MinHash vs 暴力的精度-成本表；相似度失配分析 |
-| **Should** | E7 近重复（Copydays） | pHash-MIH vs SimHash vs 二者并集；τ 扫描 | 按攻击类型分的 P-R 曲线 |
-| **Should** | E8 倾斜 | 桶大小分布；截断 M、自适应细分 | 长尾图、优化前后耗时与召回 |
-| **Should** | E9 稳定性 | 5 个种子 | 均值 ± 标准差 |
-| **Could** | E10 broadcast vs join 重排 | S/M/L 档 | 交叉点分析 |
-| **Could** | E11 连通分量成簇 | τ 网格 | 簇大小分布、纯度、迭代轮数 |
-| **Could** | E12 MapReduce 对照 | 改写实验 1 的 InvertedIndex 实现建桶 | Spark vs MapReduce 耗时、IO |
-| **Could** | E13 MLlib 对照 | `BucketedRandomProjectionLSH` / `MinHashLSH` | 正确性与耗时参考 |
-
-LSH 建桶可视作倒排索引，带签名是键，图片 ID 是倒排表条目。MapReduce 对照可沿用相同的签名输入。
-
----
-
-## 10. 工程规范与目录结构
-
-```text
-lsh-image/
-├── conf/
-│   ├── config.yaml          # 数据路径、档位、D、B、R、K、Q、m、bucket_cap、seed、n_parts
-│   └── spark.yaml
-├── data_prep/
-│   ├── download.md          # 各数据集下载命令与校验
-│   ├── pack_parquet.py      # 转正、缩放、打包，生成 ground truth
-│   └── synth_features.py    # XL 档合成
-├── features/
-│   ├── extract.py           # mapPartitions 深度特征
-│   ├── phash.py             # 手写 DCT pHash
-│   └── whiten.py            # 分布式 PCA 白化
-├── lsh/
-│   ├── simhash.py  minhash.py  mih.py   # 三族签名
-│   ├── banding.py  multiprobe.py
-│   └── params.py            # 理论 R̂ / Ĉ 计算与 (b, r) 优选
-├── pipeline/
-│   ├── build_index.py  query_batch.py
-│   ├── near_dup.py  connected_components.py
-├── eval/
-│   ├── brute_force.py  metrics.py  spark_metrics.py
-├── experiments/             # e01_feature.py … e13_mllib.py，每个脚本输出 CSV
-├── demo/
-│   ├── export_index.py      # 桶表与特征导出为 npz/SQLite
-│   ├── app.py               # Flask：上传 → 特征 → 探针查桶 → 重排 → Top-k
-│   └── templates/ static/   # ECharts 看板
-├── tests/                   # 碰撞概率、无偏性、MIH 精确性、与 datasketch/MLlib 对照
-├── results/  figures/
-├── requirements.txt
-└── README.md
-```
-
-**规范**：
-
-- 所有随机量都由 `config.seed` 派生，实验脚本可一键复现：`python experiments/e02_simhash_params.py --tier S`。
-- **单元测试是硬门槛**：
-  1. SimHash：10⁵ 对随机向量的实测碰撞率与 1 − θ/π 的绝对误差 < 0.01；
-  2. MinHash：Ĵ 的均值误差 < 0.01，方差与 J(1−J)/k 吻合；
-  3. MIH：d_H ≤ 7 的对 100% 召回；
-  4. 分带键无冲突。
-- 保存实验配置及其对应的 CSV 结果。
-- 所有图表由 `figures/make_figs.py` 从 CSV 生成，不手工作图。
-
----
-
-## 11. 实施顺序
-
-1. 配置双 Worker 环境，打包基准数据和干扰图，记录每组查询与正例。
-2. 对照暴力检索选择主特征，完成 SimHash 分带索引、候选去重和余弦重排，保存第一组 mAP 和候选率。
-3. 扫描分带和多探针参数，采集 Shuffle、吞吐和各阶段耗时，再运行近重复检测及稳定性实验。
-4. 将索引、检测结果和实验记录接入 Web 服务，按实验优先级生成图表。
-
-## 12. 风险与降级
-
-| 风险 | 概率 | 对策 |
-|---|---|---|
-| CPU 特征提取太慢 | 中 | 夜间跑；可使用 GPU 提取；降级为 ResNet-50 单尺度；L 档可选 |
-| torch 在 Spark executor 中不稳定（内存、线程） | 中 | `set_num_threads(1)`、减小 batch、减少分区并发；降级为离线脚本提取 |
-| Holidays 旋转图拉低 mAP | 高 | 用转正版或查询端 4 方向；报告中单列说明 |
-| LSH 召回不到 0.95 | 中 | 加多探针（m=2）→ 增大 b → 适当降低 r；以理论表为依据 |
-| 自连接候选对爆炸 | 中 | 截断大桶 + 先用 S 档调好 τ 和参数 |
-| WSL2 内存不足 | 中 | 在 `.wslconfig` 中设置 memory=12GB 以上；executor 内存不超过一半 |
-| 工期超支 | 中 | 优先完成 Must 组实验，再按可用时间安排其余项目 |
-
----
-
-## 13. 报告与答辩结构
-
-1. 问题定义与应用场景（以图搜图、图库去重）；
-2. 数据（基准 + 干扰集 + 合成档的用途边界）；
-3. 特征（选型实验 + 白化推导 + 消融）；
-4. **算法**：分带框架 → SimHash 碰撞概率推导 → MinHash 无偏性与方差 → 多重集展开的等价性证明 → MIH 鸽笼原理 → 参数优选的理论模型 → 多探针；
-5. **复杂度与通信量**；
-6. **分布式设计**（Stage 图、3 次 Shuffle、co-partitioned join、broadcast vs join、倾斜、迭代连通分量）；
-7. **实验**：三层评估 → 理论 vs 实测 → 参数 / 规模 / 并行度 → 两族对决 → 近重复；
-8. 结论、局限（单机 Standalone、合成档的边界、特征对旋转敏感）与展望。
-
-**答辩 Demo 脚本（3 分钟）**：
-
-1. 上传一张 Holidays 查询图，展示 Top-10 结果和相似度；
-2. 拖动 m（多探针）滑块，展示候选数和召回的实时变化；
-3. 打开去重看板，展示 Copydays 的副本簇；
-4. 打开实验看板，展示"理论 vs 实测"图。
-
----
-
-## 14. 参考开源项目、数据集、论文
-
-### 14.1 计算框架与文档
-
-| 名称 | 用途 | 链接 |
-|---|---|---|
-| Spark RDD 编程指南 | 算子、持久化、广播、累加器 | https://spark.apache.org/docs/latest/rdd-programming-guide.html |
-| Spark Standalone 模式 | Master / Worker 部署 | https://spark.apache.org/docs/latest/spark-standalone.html |
-| Spark 监控与 REST API | Stage / Shuffle 指标采集 | https://spark.apache.org/docs/latest/monitoring.html |
-| Spark 调优指南 | 序列化、内存、并行度 | https://spark.apache.org/docs/latest/tuning.html |
-| Spark MLlib LSH | **仅对照** | https://spark.apache.org/docs/latest/ml-features.html#locality-sensitive-hashing |
-| WSL 安装 | Windows 下的 Linux 环境 | https://learn.microsoft.com/windows/wsl/install |
-
-### 14.2 LSH 与近似检索
-
-| 项目 | 用途 | 链接 |
-|---|---|---|
-| MMDS 第 3 章 | MinHash、分带、S 曲线的权威教材 | http://infolab.stanford.edu/~ullman/mmds/ch3.pdf |
-| datasketch | MinHash / LSH 参考实现，参数优选函数可对照 | https://github.com/ekzhu/datasketch |
-| FALCONN | 余弦 LSH（超平面 / 交叉多面体）+ 多探针参考实现 | https://github.com/FALCONN-LIB/FALCONN |
-| FAISS | 暴力 ground truth 交叉验证（IndexFlatIP）、IndexLSH 对照 | https://github.com/facebookresearch/faiss |
-| ann-benchmarks | 召回-吞吐评测方法论 | https://github.com/erikbern/ann-benchmarks |
-| GraphFrames | 连通分量算法参考（不调用） | https://github.com/graphframes/graphframes |
-
-### 14.3 图像特征与检索
-
-| 项目 | 用途 | 链接 |
-|---|---|---|
-| DINOv2 | 主特征候选 | https://github.com/facebookresearch/dinov2 |
-| torchvision 模型库 | ResNet-50 预训练权重 | https://pytorch.org/vision/stable/models.html |
-| open_clip | CLIP 特征候选 | https://github.com/mlfoundations/open_clip |
-| timm | 其他骨干网络 | https://github.com/huggingface/pytorch-image-models |
-| cnnimageretrieval-pytorch | GeM 池化、白化、αQE、检索评测参考 | https://github.com/filipradenovic/cnnimageretrieval-pytorch |
-| revisitop | 检索 mAP 评测代码参考 | https://github.com/filipradenovic/revisitop |
-| imagehash | pHash 对照 | https://github.com/JohannesBuchner/imagehash |
-| imagededup | 图像去重工程参考（哈希 + CNN） | https://github.com/idealo/imagededup |
-| Flask / ECharts | Demo 与看板 | https://github.com/pallets/flask ・ https://github.com/apache/echarts |
-
-### 14.4 数据集
-
-| 数据集 | 链接 |
-|---|---|
-| INRIA Holidays | https://huggingface.co/datasets/galilai-group/INRIA-holidays （原始页：http://lear.inrialpes.fr/~jegou/data.php） |
-| INRIA Copydays | https://huggingface.co/datasets/galilai-group/INRIA-CopyDays |
-| Caltech-256 | https://data.caltech.edu/records/nyy15-4j048 |
-| MIRFLICKR-25K / 1M | https://press.liacs.nl/mirflickr/ |
-| COCO 2017 | https://cocodataset.org/#download |
-
-> 使用前阅读各数据集的许可与学术使用条款，并在报告中注明来源。
-
-### 14.5 论文（报告引用）
-
-| 论文 | 对应内容 | 链接 |
-|---|---|---|
-| Indyk & Motwani, *Approximate Nearest Neighbors: Towards Removing the Curse of Dimensionality*, STOC 1998 | LSH 定义 | https://doi.org/10.1145/276698.276876 |
-| Broder, *On the Resemblance and Containment of Documents*, 1997 | MinHash | https://doi.org/10.1109/SEQUEN.1997.666900 |
-| Charikar, *Similarity Estimation Techniques from Rounding Algorithms*, STOC 2002 | SimHash：1 − θ/π | https://doi.org/10.1145/509907.509965 |
-| Lv et al., *Multi-Probe LSH*, VLDB 2007 | 多探针 | https://www.vldb.org/conf/2007/papers/research/p950-lv.pdf |
-| Norouzi et al., *Fast Exact Search in Hamming Space with Multi-Index Hashing*, TPAMI | 多索引哈希 | https://arxiv.org/abs/1307.2982 |
-| Ioffe, *Improved Consistent Sampling, Weighted Minhash and L1 Sketching*, ICDM 2010 | 加权 MinHash（拓展阅读） | https://doi.org/10.1109/ICDM.2010.80 |
-| Jégou & Chum, *Negative Evidences and Co-occurrences in Image Retrieval*, ECCV 2012 | PCA 白化 | 通过标题检索 |
-| Radenović et al., *Fine-tuning CNN Image Retrieval with No Human Annotation*, TPAMI 2018 | GeM、αQE、白化 | https://arxiv.org/abs/1711.02512 |
-| Oquab et al., *DINOv2: Learning Robust Visual Features without Supervision*, 2023 | 主特征 | https://arxiv.org/abs/2304.07193 |
-| Jégou et al., *Hamming Embedding and Weak Geometric Consistency*, ECCV 2008 | Holidays 数据集出处 | 通过标题检索 |
-| Douze et al., *Evaluation of GIST Descriptors for Web-scale Image Search*, CIVR 2009 | Copydays 数据集出处 | 通过标题检索 |
-
----
-
-## 附录 A：公式速查
-
-```text
-分带候选概率      P_cand(s) = 1 − (1 − p(s)^r)^b,   t ≈ (1/b)^(1/r)
-SimHash          p = 1 − arccos(cos(x,y))/π
-MinHash          P[sig_i(x) = sig_i(y)] = J,  Var[Ĵ] = J(1−J)/k
-多重集展开        J(S(x), S(y)) = Σ min(c_x, c_y) / Σ max(c_x, c_y)
-Bit-sampling     p = 1 − d_H/64；MIH：d_H ≤ m ⇒ m+1 段中至少一段相等
-理论召回         R̂ = E_{s~F_pos}[P_cand(s)]
-理论候选率       Ĉ = E_{s~F_all}[P_cand(s)]
-多探针探测数     b·(1+m)
-索引 Shuffle     n·b 条记录
-并行效率         E_p = T₁ / (p·T_p)
-```
-
-## 附录 B：实现注意事项
-
-1. **字符串当键**：Python 3 的字符串哈希是随机化的，必须设置 `PYTHONHASHSEED`；本项目统一使用整数键。
-2. **未中心化就做 SimHash**：每位碰撞率 ≥ 0.5，候选集会爆炸。必须先白化（或至少减均值）。
-3. **在 Holidays 上学白化**：属于数据泄漏，要在干扰集上学。
-4. **逐行计算外积**：分区内应先 stack 成矩阵再做 `X.T @ X`，速度相差百倍以上。
-5. **迭代算法不做 checkpoint**：血缘过长会导致栈溢出或越跑越慢。
-6. **broadcast 过大**：超过约 1 GB 时改用 join。
-7. **MinHash 整数溢出**：p 取 2^31−1，并保证 a 与 e 都 < 2^31。
-8. **把"近似"写成"错误"**：报告中的正确性 = 可预测、可解释的召回曲线 + 单元测试。
-9. **WSL 访问 `/mnt/c` 很慢**：数据要放在 WSL 的 ext4 文件系统内（如 `~/data`）。
-
-## 附录 C：局域网集群评估
-
-| 维度 | 评估 |
-|---|---|
-| 搭建难度 | 中等偏高。三台机器要统一 Java / Spark / Python / torch 版本；Worker 要能互相访问（WSL2 默认是 NAT，需要配置端口转发或改用镜像网络模式）；每台机器上数据路径一致或使用共享存储；校园网常有 AP 隔离，防火墙也要放行。预计耗时 0.5～1.5 天，失败风险不低 |
-| 收益 | 可单独测量跨主机传输的开销，以及相同数据集在多机上的吞吐 |
-| 结论 | 计划使用单机 Standalone（2 Worker）记录 Stage、Shuffle 与分区并行度。多机测试作为额外实验，另行记录网络环境和数据分布 |
+理想随机排列下，并集中最小的元素等概率来自任意位置。两组签名相等当且仅当这个元素在交集中，故单次碰撞概率为 `J`。用 `K` 个独立排列的签名相等比例估计 `J`，期望为 `J`，方差为 `J(1−J)/K`。代码以线性同余哈希近似随机排列，估计误差还会受到量化和哈希族的影响。
+
+[E6](../results/e06_comparison_s.csv)在 991 对标注正例和相同数量的随机负例上比较均方误差，签名长度依次取 32、64、128、256。检索时分别统计相对于暴力余弦和广义 Jaccard 前 100 名的覆盖率。E6 在内存中逐带比较完整元组，Spark 建桶则通过 [minhash_band_keys](../lsh/banding.py) 将元组折叠为整数。折叠可能引入额外碰撞，分析桶大小时要区分这两种实现。
+
+## 5. pHash 和多索引哈希
+
+对于两个 64 位感知哈希，若汉明距离为 `d`，均匀随机选一位得到相同比特的概率为 `1−d/64`。[多索引哈希](../lsh/mih.py)直接切分为 8 个互不重叠的字节。若每段都不同，距离至少为 8。因此保留所有桶时，距离不超过 7 的任意一对都能在某个桶中相遇。候选对仍需计算完整汉明距离。
+
+这一保证仅适用于给定半径内的哈希码。图片变换可能使感知哈希的距离超过 7。提高校验阈值、截断桶或细分大桶时，不能继续假设所有满足新条件的图对都能被找回。
+
+## 6. Copydays 匹配与几何校验
+
+[E7](../experiments/e07_neardup.py) 将变体作为查询，在原图和干扰图组成的图库中检索。固定阈值的基线合并两组结果，分别为 pHash 汉明距离不超过 7 的图对，以及命中 SimHash 桶且余弦至少为 0.80 的图对。[阈值扫描](../results/e07_pr_copydays.csv)另行记录各方法随阈值变化的精确率和召回率。
+
+[几何校验](../experiments/e07_geometry.py)用于包含旋转、缩放和局部裁剪的图像。它允许全局余弦低于 0.80 的 SimHash 候选进入局部比较，具体步骤如下。
+
+1. 合并 SimHash 桶候选和 pHash 距离不超过 7 的图片，按全局余弦取前 4 张。另留 1 张供移除正确原图的对照实验使用。
+2. [提取局部特征](../features/local_patches.py)时将整张图缩放至 224 × 224，在 16 × 16 的网格上取得 DINOv2 图块描述子。
+3. [匹配图块](../features/geometry.py)时，仅保留互为最近邻且余弦至少为 0.5 的对应点。按相似度取前 18 对，在两张图中都相距至少 3 格的两组对应点可提出旋转、等比缩放和平移变换。
+4. 对所有保留的对应点计算位置误差，误差不超过 1.5 格的点计为支持点。候选图片得分取所有变换中的最大支持数。第一名至少需要 24 个支持点，且得分达到第二名的 1.75 倍，否则不返回匹配。
+
+[官方 strong 组](../results/e07_geometry.csv)有 229 个查询，基线命中 58 个、误报 10 个，几何校验命中 126 个、误报 1 个。几何校验至多返回一张图片，基线允许多张。移除正确原图后，在全部 1,171 次查询中仍有 40 次误认，其中 3 次来自 strong 组。裁剪和 JPEG 组为本地生成的对照数据。
+
+## 7. RDD 流水线与计算成本
+
+设图库有 `N` 张图，查询数为 `q`，向量维度为 `D`，签名长度为 `K`，第 `i` 个查询去重后有 `Cᵢ` 个候选。下表省略排序开销。
+
+| 操作 | 计算量或记录数 | 主要开销 |
+| --- | --- | --- |
+| 暴力余弦 | `O(qND)` | 每个查询需读取所有向量 |
+| SimHash 签名 | `O(NDK)` | 分区内矩阵乘法 |
+| MinHash 直接展开 | `O(K · Σᵢ ‖cᵢ‖₁)` | 元素编码、哈希和求最小值 |
+| 分带建桶 | `N·b` 条索引记录 | 按桶键重新分区 |
+| 多探针 | `q·b·(1+m)` 个查询键 | 查询端分区、连接和候选去重 |
+| 签名扫描 | `q·N·⌈K/64⌉` 个 64 位字 | 异或和置位计数 |
+| 余弦重排 | `O(D · Σᵢ Cᵢ)` | 广播特征或按 ID 连接 |
+| 桶内自连接 | 每桶 `n(n−1)/2` 对 | 大桶中的组合数及跨桶去重 |
+
+### 批量查询与重排
+
+[建桶](../pipeline/build_index.py)后缓存按键分区的索引。[批量查询](../pipeline/query_batch.py)沿用索引的分区数，将查询键与索引连接，再去掉自身和重复的 `(qid, id)`。同一查询的候选会分散到多个分区。各分区先保留局部 Top-k，再按查询合并，避免把完整候选列表集中到单个任务。
+
+`broadcast` 在 Driver 收集特征并广播，`join` 按 ID 连接候选和库向量。对 S 档，单份 256 维 float32 特征矩阵约占 31.35 MiB。[E10](../results/e10_rerank_s.csv)中 8 个查询的 Top-50 集合完全相同，其中一个查询有相邻名次互换，最大分数差约为 1.79 × 10⁻⁷。
+
+### 桶倾斜和连通分量
+
+[自连接](../pipeline/near_dup.py)提供三种策略。`none` 枚举全部桶内图对，`truncate` 跳过整个超限桶，`split` 使用完整签名折叠值的低位细分大桶，再在子桶内配对。后两种策略都可能漏掉原本同桶的图片对。[E8](../results/e08_skew_s.csv)中，桶上限为 200 时，相对于完整配对的边召回率分别为 56.40% 和 93.88%。
+
+[连通分量](../pipeline/connected_components.py)将校验通过的图对视作无向边。每轮把当前标签发给所有邻居，用收到的最小值和自己的标签取最小值，直至所有标签稳定或达到 30 轮。默认每 5 轮设置检查点。由于相似关系不具有传递性，连接同一个中间点的两张图片可能互不相似。[E11](../results/e11_cc_s.csv)同时统计最大簇、纯度和迭代轮数。
+
+### 性能测量
+
+[StageRecorder](../eval/spark_metrics.py) 记录每次实验前后的计数器差值。比较配置时应固定输入、查询量、分区数和缓存状态，区分任务累计时间与整个作业的墙钟时间。[E5](../results/e05_parallelism_s.csv)在 4、8、16、32 个分区下分别比较 1 个和 2 个 Worker，按相同分区数下的单 Worker 时间计算加速比 `T₁/Tₚ` 和并行效率 `T₁/(p·Tₚ)`。
+
+## 8. 参考资料
+
+### 哈希与近似检索
+
+- Indyk & Motwani, [Approximate Nearest Neighbors](https://doi.org/10.1145/276698.276876), STOC 1998.
+- Broder, [On the Resemblance and Containment of Documents](https://doi.org/10.1109/SEQUEN.1997.666900), 1997.
+- Charikar, [Similarity Estimation Techniques from Rounding Algorithms](https://doi.org/10.1145/509907.509965), STOC 2002.
+- Lv et al., [Multi-Probe LSH](https://www.vldb.org/conf/2007/papers/research/p950-lv.pdf), VLDB 2007.
+- Norouzi et al., [Fast Exact Search in Hamming Space with Multi-Index Hashing](https://arxiv.org/abs/1307.2982), TPAMI.
+- Ioffe, [Improved Consistent Sampling, Weighted Minhash and L1 Sketching](https://doi.org/10.1109/ICDM.2010.80), ICDM 2010.
+- [Mining of Massive Datasets 第 3 章](http://infolab.stanford.edu/~ullman/mmds/ch3.pdf)讨论 MinHash、分带和候选概率曲线。
+
+### 图像检索与特征
+
+- Jégou & Chum, *Negative Evidences and Co-occurrences in Image Retrieval*, ECCV 2012.
+- Radenović et al., [Fine-tuning CNN Image Retrieval with No Human Annotation](https://arxiv.org/abs/1711.02512), TPAMI.
+- Oquab et al., [DINOv2](https://arxiv.org/abs/2304.07193), 2023.
+- Jégou et al., *Hamming Embedding and Weak Geometric Consistency*, ECCV 2008. Holidays 数据集。
+- Douze et al., *Evaluation of GIST Descriptors for Web-scale Image Search*, CIVR 2009. Copydays 数据集。
+
+### 实现与数据来源
+
+- Spark 文档包括 [RDD](https://spark.apache.org/docs/latest/rdd-programming-guide.html)、[Standalone](https://spark.apache.org/docs/latest/spark-standalone.html)、[监控](https://spark.apache.org/docs/latest/monitoring.html)、[调优](https://spark.apache.org/docs/latest/tuning.html)和 [MLlib LSH](https://spark.apache.org/docs/latest/ml-features.html#locality-sensitive-hashing)。
+- 模型与图像处理参考 [DINOv2](https://github.com/facebookresearch/dinov2)、[torchvision](https://pytorch.org/vision/stable/models.html)、[OpenCLIP](https://github.com/mlfoundations/open_clip)、[CNN Image Retrieval](https://github.com/filipradenovic/cnnimageretrieval-pytorch) 和 [ImageHash](https://github.com/JohannesBuchner/imagehash)。
+- 检索与评测参考 [datasketch](https://github.com/ekzhu/datasketch)、[FALCONN](https://github.com/FALCONN-LIB/FALCONN)、[FAISS](https://github.com/facebookresearch/faiss)、[ANN Benchmarks](https://github.com/erikbern/ann-benchmarks) 和 [RevisitOP](https://github.com/filipradenovic/revisitop)。
+- 各数据集的原始出处、镜像、校验和与使用范围见[数据来源说明](../data_prep/download.md)。

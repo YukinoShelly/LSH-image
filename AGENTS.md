@@ -1,31 +1,26 @@
-# LSH-image 贡献指南
+# 贡献指南
 
-本文件供使用 AI 编程工具的贡献者在仓库根目录查阅。项目目标、算法选择和验收指标以[《开发手册 v3.0》](docs/LSH图像检索-开发手册v3.0.md)为准。挑选任务前，先查看[项目现状与待实现功能](docs/项目现状与待实现功能.md)，区分已经可以运行的演示和仍待实现的算法。
+## 开发环境
 
-## 按任务找到入口
-
-| 修改内容 | 实现位置 | 验证重点 |
-| --- | --- | --- |
-| 上传、样例查询与 HTTP 错误 | [Flask 应用](demo/app.py)、[API 契约](demo/contract/api_contract.md) | 上传文件和选择同一内置图片应走相同的检索路径。保留请求编号和约定的错误码。 |
-| 接入真实检索器 | [检索协议](demo/providers/interfaces.py)、[样例实现](demo/providers/fixture.py)、[接入说明](demo/contract/provider_integration.md) | 实现 `SearchProvider.search(query, k)`，通过 `create_app(provider=...)` 注入。用反序测试检索器检查服务端和页面排序是否一致。 |
-| 修改图片、近重复图对与实验视图 | [媒体清单](demo/media/manifest.json)、[响应样例](demo/fixtures/)、[媒体生成说明](demo/media/README.md) | 更新图片时核对尺寸、摘要和缩略图 URL。图对信息由资源目录提供，尚未计算的距离和阈值使用 `null`。 |
-| 修改结果卡片、重试或小屏布局 | [页面模板](demo/templates/index.html)、[前端脚本](demo/static/js/)、[样式](demo/static/css/) | 在桌面和窄屏检查上传、空结果、失败重试与图片顺序。[浏览器演示步骤](docs/browser-demo.md) |
-
-## 本地复验
-
-在仓库根目录按 [README](README.md#本地运行) 建立虚拟环境，然后运行单元测试。
+按 [README](README.md#本地运行) 创建并激活虚拟环境。涉及特征、索引或评测时，安装完整依赖。Spark 作业另需配置 [Java 和 Spark](docs/环境与集群部署.md)。
 
 ```bash
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-改动路由、输入校验或读取接口时，在一个终端启动服务。
+缺少 PySpark 或部分对照库时，测试会标记为 `skipped`。修改对应模块时，请在具备相应依赖的环境中复测。
 
-```bash
-python -m demo.app --host 127.0.0.1 --port 5000
-```
+## 如何验证改动
 
-在另一个已激活同一虚拟环境的终端执行以下检查。JSON 结果会写入已被 Git 忽略的 `test-output/`。
+| 改动 | 检查方法 |
+| --- | --- |
+| 图片上传与参数校验 | 上传 [query-hit.png](demo/media/query-hit.png)，再用 `image_id=query-hit` 查询。两者应返回相同排序，错误请求应带有[约定的错误码](demo/contract/api_contract.md)和独立请求编号。 |
+| 图片和图对 | 按[媒体说明](demo/media/README.md)核对尺寸、SHA-256 和裁剪参数，检查[清单](demo/media/manifest.json)与[接口样例](demo/fixtures/)是否一致。 |
+| 检索器和页面排序 | 用[反序检索器](demo/contract/provider_integration.md#默认与反序提供者复验)核对页面顺序，按[浏览器演示](docs/browser-demo.md)检查窄屏、空结果和重试。 |
+| 哈希算法和分布式查询 | 用相同图片、白化参数和随机种子对照离线与在线结果。分别记录候选数、Recall@100 和 mAP，注明数据档位和参数。见[实验复现](docs/项目现状与待实现功能.md)。 |
+
+启动默认服务后，可以在另一个终端运行 HTTP 检查。以下命令使用 Bash。
 
 ```bash
 mkdir -p test-output
@@ -33,10 +28,9 @@ python tests/http_smoke.py --base-url http://127.0.0.1:5000 --output "$PWD/test-
 python tests/http_read_views_smoke.py --base-url http://127.0.0.1:5000 --output "$PWD/test-output/views.json"
 ```
 
-改动提供者或页面排序时，再按[浏览器复验说明](demo/contract/provider_integration.md)运行默认与反序两个服务。两者在相同查询下应显示各自返回的顺序。
+## 提交文件
 
-## 开发算法时
-
-- 默认检索器按文件摘要识别样例，命中时使用 `source=fixture`。普通合法图片当前返回 `algorithm_pending` 和 `source=none`。真实索引完成查询后使用 `source=lsh`，零匹配可返回 `ready` 和空结果。
-- 第一个端到端检查点是在同一批 Holidays 查询和干扰图上，对照暴力余弦与 SimHash 候选重排后的 Top-k。按手册第 8、9 节分别记录 mAP、候选召回率和候选率，连同数据规模、特征配置和随机种子保存。
-- 交付新算法时，在[项目现状](docs/项目现状与待实现功能.md)中注明可复现的命令与实测结果。保留固定样例，以便复验 HTTP 接口和浏览器交互。
+- 提交代码、测试、固定样例、必要的图表和实验摘要。`results/` 按[路径约定](docs/路径约定.md)存放 CSV 和 JSON，保留可复现的参数和统计口径。发布前把个人主目录换成 `~`。
+- 数据集、模型权重和索引放在 `data/` 或仓库外。运行日志、浏览器截图和临时测试输出放在 `test-output/`。凭据保存在本机。
+- 更新离线依赖时保留对应的许可证和声明，例如 [ECharts 的 LICENSE](demo/static/js/vendor/LICENSE) 和 [NOTICE](demo/static/js/vendor/NOTICE)。
+- 提交前检查 `git diff --cached --stat` 和 `git diff --cached --check`，确认没有无关文件或整篇换行符变更。
