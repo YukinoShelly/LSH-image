@@ -5,7 +5,10 @@ here from a CSV, and the file names match the figure numbers used in the report.
 The script is deliberately tolerant: a figure whose CSV does not exist yet is
 skipped with a message, so it can be re-run after every experiment.
 
-Currently generated:
+E3 shows multi-probe tradeoffs and E7 separates official transformations from local controls.
+E4, E5, E8 and E11 use the Spark pipeline experiment outputs.
+
+Additional sources:
 
 ===========  =====================================================  ==========================
 figure       source                                                 content
@@ -41,36 +44,88 @@ def gather(pattern: str, results: Path) -> list[Path]:
 
 
 def fig_e1(results: Path, out: Path) -> list[Path]:
-    """mAP per feature / ablation, from the unified e01 CSV."""
-    rows_all: list[dict] = []
-    # ``metrics_e01.csv`` is the contract name (handbook §8.9); the older
-    # ``e01_feature_<tier>.csv`` files are kept in the search for continuity.
-    for pattern in ("metrics_e01*.csv", "e01_feature_*.csv"):
-        for path in gather(pattern, results):
-            for row in read_rows(path):
-                # "e01_feature_selection.csv" (the legacy table) matches the
-                # glob too; only rows carrying the unified header belong here.
-                if row.get("feature") and row.get("brute_map"):
-                    rows_all.append(row)
-    if not rows_all:
-        print("  跳过 fig_e1：还没有统一表头的 metrics_e01.csv")
-        return []
-    rows_all.sort(key=lambda item: -float(item["brute_map"]))
-    labels = [row["feature"] for row in rows_all]
-    values = [float(row["brute_map"]) for row in rows_all]
-    figure, axis = plt.subplots(figsize=(8, 0.6 * len(values) + 2))
-    axis.barh(labels, values, color="#2f6f9f")
-    axis.set_xlabel("mAP (Holidays, brute force)")
-    axis.set_xlim(0, 1.0)
-    axis.invert_yaxis()
-    for position, value in enumerate(values):
-        axis.text(value + 0.005, position, f"{value:.4f}", va="center", fontsize=9)
-    axis.set_title("E1 feature selection / ablation")
-    target = out / "fig_e1_feature_map.png"
-    figure.tight_layout()
-    figure.savefig(target, dpi=150)
-    plt.close(figure)
-    return [target]
+    """Separate galleries: a MINI score must never be compared with S or M."""
+    rows = [r for pattern in ("metrics_e01*.csv", "e01_feature_*.csv", "e01_ablation_mini.csv")
+            for path in gather(pattern, results) for r in read_rows(path)
+            if r.get("feature") and r.get("brute_map")]
+    paths = []
+    for tier in sorted({r["tier"] for r in rows}):
+        data = sorted((r for r in rows if r["tier"] == tier), key=lambda r: -float(r["brute_map"]))
+        fig, ax = plt.subplots(figsize=(8.8, .58 * len(data) + 1.6))
+        labels = [r["feature"] for r in data]
+        values = [float(r["brute_map"]) for r in data]
+        bars = ax.barh(labels, values, color=["#195986" if r["algo"] == "feature" else "#218577"
+                                             for r in data], height=.64)
+        ax.bar_label(bars, fmt="%.4f", padding=5)
+        ax.set(xlim=(0, 1.12), xticks=[0, .2, .4, .6, .8, 1], xlabel="Holidays mAP",
+               title=f"E1   Feature selection and ablations  /  {tier}")
+        ax.invert_yaxis()
+        suffix = "" if tier == "S" else "_" + tier.lower()
+        path = out / f"fig_e1_feature_map{suffix}.png"
+        fig.tight_layout()
+        fig.savefig(path, dpi=160)
+        plt.close(fig)
+        paths.append(path)
+    return paths
+
+
+def fig_e03(results: Path, out: Path) -> list[Path]:
+    paths = []
+    unified = results / "metrics_e03.csv"
+    inputs = [unified] if unified.exists() else gather("metrics_e03_*.csv", results)
+    by_tier = {}
+    for path in inputs:
+        for row in read_rows(path):
+            by_tier.setdefault(row["tier"].lower(), []).append(row)
+    for tier, data in by_tier.items():
+        if not data:
+            continue
+        fig, axes = plt.subplots(1, 3, figsize=(11, 3.9))
+        for ax, (metric, title) in zip(axes, [("lsh_map", "Retrieval mAP"),
+                                               ("recall_at_100", "Recall@100"),
+                                               ("cand_rate", "Candidate rate")]):
+            for b, r in sorted({(v["b"], v["r"]) for v in data}):
+                rows = sorted((v for v in data if (v["b"], v["r"]) == (b, r)), key=lambda v: int(v["m"]))
+                ax.plot([int(v["m"]) for v in rows], [float(v[metric]) for v in rows],
+                        marker="o", label=f"b={b}, r={r}")
+            ax.set(xlabel="Extra probes per band", xticks=[0, 1, 2], title=title)
+            ax.grid(axis="y", alpha=.25)
+        fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False)
+        fig.tight_layout(rect=(0, .11, 1, 1))
+        target = out / f"fig_e03_probes_{tier}.png"
+        fig.savefig(target, dpi=160)
+        plt.close(fig)
+        paths.append(target)
+    return paths
+
+
+def fig_e07(results: Path, out: Path) -> list[Path]:
+    paths = []
+    titles = {"strong": "Strong / Copydays", "control_crop": "Crop / local control",
+              "control_jpeg": "JPEG / local control", "crop": "Crop / Copydays", "jpeg": "JPEG / Copydays"}
+    for path in gather("e07_pr_copydays.csv", results):
+        rows = read_rows(path)
+        attacks = [key for key in titles if any(r["attack"] == key for r in rows)]
+        if not attacks:
+            continue
+        fig, axes = plt.subplots(1, len(attacks), figsize=(4 * len(attacks), 4.2), squeeze=False)
+        for key, ax in zip(attacks, axes[0]):
+            for method, style, color in (("pHash-MIH", "-", "#205785"), ("SimHash", "-", "#d87327"),
+                                         ("union", "--", "#15816e")):
+                data = [r for r in rows if r["attack"] == key and r["method"] == method and r["precision"]]
+                ax.plot([float(r["recall"]) for r in data], [float(r["precision"]) for r in data],
+                        style, label=method, color=color, lw=2, marker=".", ms=3)
+            ax.axhline(.95, lw=.9, color="#70787b", ls=":")
+            ax.set(xlabel="Recall", xlim=(-.02, 1.03), ylim=(-.02, 1.03), title=titles[key])
+            ax.grid(alpha=.20)
+        axes[0][0].set_ylabel("Precision")
+        fig.legend(*axes[0][0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False)
+        fig.tight_layout(rect=(0, .11, 1, 1))
+        target = out / "fig_e07_pr_copydays.png"
+        fig.savefig(target, dpi=160)
+        plt.close(fig)
+        paths.append(target)
+    return paths
 
 
 def fig_e1b(results: Path, out: Path) -> list[Path]:
@@ -328,7 +383,7 @@ def fig_e11(results: Path, out: Path) -> list[Path]:
                          color="#aaaaaa", linewidth=1.0)
             axes[1].plot(span, span, linestyle="-", color="#dddddd", linewidth=1.0)
 
-    axes[0].set_xlabel("similarity threshold tau (hamming family: score = 1 - d/64)")
+    axes[0].set_xlabel("cosine threshold tau")
     axes[0].set_ylabel("cluster purity")
     axes[0].set_title("E11 purity vs tau (chaining at low tau)", fontsize=9)
     axes[0].set_ylim(0, 1.05)
@@ -361,16 +416,18 @@ def fig_e05(results: Path, out: Path) -> list[Path]:
         print("  跳过 fig_e05：还没有 e05_parallelism_*.csv（先跑 experiments.e05_parallelism）")
         return []
 
-    workers_seen = sorted({int(row["workers"]) for row in rows})
+    groups = sorted({(row["algo"], int(row["workers"])) for row in rows})
     figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
-    for workers in workers_seen:
-        subset = sorted((row for row in rows if int(row["workers"]) == workers),
+    for algo, workers in groups:
+        subset = sorted((row for row in rows if row["algo"] == algo and int(row["workers"]) == workers),
                         key=lambda row: int(row["partitions"]))
         partitions = [int(row["partitions"]) for row in subset]
+        label = f"{algo}, {workers} worker(s)"
+        marker = "s" if algo == "minhash" else "o"
         axes[0].plot(partitions, [float(row["speedup"]) for row in subset],
-                     marker="o", label=f"{workers} worker(s)")
+                     marker=marker, label=label)
         axes[1].plot(partitions, [float(row["efficiency"]) for row in subset],
-                     marker="o", label=f"{workers} worker(s)")
+                     marker=marker, label=label)
 
     axes[0].axhline(1.0, color="#bbbbbb", linestyle=":", linewidth=1.0)
     axes[0].set_xscale("log", base=2)
@@ -414,6 +471,13 @@ def fig_e04(results: Path, out: Path) -> list[Path]:
     figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
     axes[0].set_xscale("log")
     axes[0].set_yscale("log")
+    axes[1].set_xscale("log")
+    axes[1].set_yscale("log")
+    ticks = sorted({int(r["records"]) for r in rows if r["source"] == "synth"})
+    if ticks:
+        for ax in axes:
+            ax.set_xticks(ticks, labels=[f"{v / 1000:g}k" for v in ticks])
+            ax.minorticks_off()
     for source, marker in (("real", "o"), ("synth", "^")):
         subset = sorted((row for row in rows if row["source"] == source),
                         key=lambda row: int(row["records"]))
@@ -422,7 +486,7 @@ def fig_e04(results: Path, out: Path) -> list[Path]:
         records = [int(row["records"]) for row in subset]
         axes[0].plot(records, [float(row["median_s"]) for row in subset],
                      marker=marker, label=f"{source} (runtime)")
-        axes[1].plot(records, [float(row["shuffle_write_bytes"]) / 1048576 for row in subset],
+        axes[1].plot(records, [float(row["shuffle_write_bytes"]) / 1e6 for row in subset],
                      marker=marker, label=f"{source} (shuffle write)")
 
     base = min(rows, key=lambda row: int(row["records"]))
@@ -431,7 +495,7 @@ def fig_e04(results: Path, out: Path) -> list[Path]:
     slope_seconds = float(base["median_s"]) / base_records
     axes[0].plot(span, [value * slope_seconds for value in span],
                  linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
-    base_bytes = float(base["shuffle_write_bytes"]) / 1048576
+    base_bytes = float(base["shuffle_write_bytes"]) / 1e6
     axes[1].plot(span, [value * base_bytes / base_records for value in span],
                  linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
 
@@ -531,8 +595,106 @@ def fig_e10(results: Path, out: Path) -> list[Path]:
     return [target]
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05,
-            fig_e04, fig_e10)
+def fig_e02_pareto(results: Path, out: Path) -> list[Path]:
+    inputs = gather("e02_probe_grid_*.csv", results)
+    if not inputs:
+        return []
+    fig, axes = plt.subplots(1, len(inputs), squeeze=False, figsize=(5.4 * len(inputs), 3.7))
+    for ax, path in zip(axes[0], reversed(inputs)):
+        rows = read_rows(path)
+        for m in ("0", "1", "2"):
+            points = [(float(r["cand_rate"])*100, float(r["recall"])*100)
+                      for r in rows if r["m"] == m]
+            ax.scatter(*zip(*points), s=22, label=f"m={m}")
+        frontier = sorted((100*float(r["cand_rate"]),100*float(r["recall"]))
+                          for r in rows if r["pareto"] == "1")
+        ax.plot(*zip(*frontier), color="#2c435b", lw=1.2, label="Pareto frontier")
+        ax.axhline(95, color="gray", ls=":", lw=.9)
+        ax.axvline(5, color="gray", ls=":", lw=.9)
+        ax.set(xscale="log", xlabel="Candidate rate, % (log scale)", ylabel="Labelled positive recall, %",
+               title=f"{path.stem.split('_')[-1].upper()} | {len(rows)} settings")
+        ax.legend(fontsize=8, loc="lower right", frameon=False)
+    target = out / "fig_e02_pareto.png"
+    fig.tight_layout()
+    fig.savefig(target, dpi=160)
+    plt.close(fig)
+    return [target]
+
+
+def fig_e06(results: Path, out: Path) -> list[Path]:
+    paths = []
+    for path in gather("e06_comparison_*.csv", results):
+        rows = read_rows(path)
+        fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 3.8))
+        for r in (2, 4, 8):
+            group = [v for v in rows if int(v["r"]) == r and v["algo"] == "minhash"]
+            x = [int(v["hashes"]) for v in group]
+            left.plot(x, [float(v["mse"]) for v in group], label=f"r={r}", marker="o", ms=4)
+        left.plot(x, [float(v["theory_mse"]) for v in group], color="#283849", ls="--", label="Mean J(1-J)/k")
+        left.set(xticks=x, xlabel="MinHash signature length k", ylabel="Mean squared error",
+                 title="Estimator error on labelled and random pairs")
+        for algo in ("simhash", "minhash"):
+            group = [v for v in rows if v["algo"] == algo]
+            for metric, marker in [("cosine","o"), ("jaccard","x")]:
+                right.scatter([float(v["cand_rate"])*100 for v in group],
+                              [float(v["recall_"+metric])*100 for v in group],
+                              marker=marker, label=f"{algo} / {metric}", s=28)
+        right.set(xscale="log", xlabel="Candidate rate, % (log scale)", ylabel="Top-100 recall, %",
+                  title="Candidate cost and reference metric")
+        for ax in (left, right):
+            ax.legend(fontsize=8, frameon=False)
+            ax.grid(axis="y", alpha=.2)
+        fig.tight_layout()
+        target = out / f"fig_e06_comparison_{path.stem.split('_')[-1]}.png"
+        fig.savefig(target, dpi=160)
+        plt.close(fig)
+        paths.append(target)
+    return paths
+
+
+def fig_e09(results: Path, out: Path) -> list[Path]:
+    paths = []
+    for path in gather("e09_stability_*.csv",results):
+        rows = read_rows(path)
+        fig, axes = plt.subplots(1,3,figsize=(11,3.4))
+        for ax, field, name in zip(axes, ["map","recall","cand_rate"],
+                                   ["Retrieval mAP","Labelled positive recall","Candidate rate"]):
+            for m in sorted({r["m"] for r in rows}):
+                subset = sorted((r for r in rows if r["m"] == m),key=lambda r:int(r["seed_base"]))
+                offset = [int(r["seed_base"])-int(subset[0]["seed_base"]) for r in subset]
+                ax.plot(offset, [float(r[field]) for r in subset], marker="o", label=f"m={m}")
+            ax.set(xticks=offset, xlabel="Seed offset", title=name)
+            ax.grid(axis="y", alpha=.2)
+        axes[0].legend(fontsize=8,frameon=False)
+        fig.tight_layout()
+        target = out / f"fig_e09_stability_{path.stem.split('_')[-1]}.png"
+        fig.savefig(target, dpi=160)
+        plt.close(fig)
+        paths.append(target)
+    return paths
+
+
+def fig_baselines(results: Path, out: Path) -> list[Path]:
+    paths = []
+    for pattern, key, metric, title, xlabel in [
+        ("e12_mapreduce_*.csv","engine","median_s","E12 | Build the same posting lists","Median time (seconds)"),
+        ("e13_mllib_*.csv","algo","recall","E13 | MLlib vs exact top 100 (MINI)","Top-100 recall (%)")]:
+        for path in gather(pattern,results):
+            rows = read_rows(path)
+            fig, ax = plt.subplots(figsize=(7,2.4))
+            values = [float(r[metric]) * (100 if metric == "recall" else 1) for r in rows]
+            bars = ax.barh([r[key] for r in rows], values, height=.52, color=["#22518d","#228276"])
+            ax.bar_label(bars, fmt="%.2f", padding=5)
+            ax.set(title=title,xlabel=xlabel,xlim=(0,max(values)*1.16))
+            fig.tight_layout()
+            target = out / f"fig_{path.stem}.png"
+            fig.savefig(target,dpi=160)
+            plt.close(fig)
+            paths.append(target)
+    return paths
+
+
+BUILDERS = (fig_e02_pareto, fig_e06, fig_e09, fig_baselines, fig_e10, fig_e1, fig_e1b, fig_white, fig_s_curve, fig_e03, fig_e07, fig_skew, fig_e11, fig_e05, fig_e04)
 
 
 def main(argv=None) -> int:

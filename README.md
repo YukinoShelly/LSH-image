@@ -4,23 +4,23 @@
 
 一个本地运行的图像检索演示，支持上传图片、按样例检索、切换返回张数和对照近重复图像。Flask 在同一地址提供页面、JSON API 和图片资源。
 
-默认检索器通过 SHA-256 识别内置查询图。`query-hit.png` 对应六张有序结果，`query-empty.png` 对应空结果。其他合法图片会显示“真实检索算法待接入”。真实的 SimHash 检索器（C-5）已经就位：先用 `python -m demo.export_index` 导出索引，再用 `--provider lsh --index-dir <导出目录>` 启动，同一个页面就会返回真实 Top-k 与真实余弦分数。
+默认的 `fixture` 模式用于复验固定样例。指定 `--provider lsh --index-dir <索引目录>` 可对上传图片提取特征、查 SimHash 桶并按余弦相似度排序。网页会标明检索来源和图库规模。[导出索引与启动真实检索](demo/contract/provider_integration.md#真实图库检索)
 
 ## 项目状态
 
-`main` 只保留演示骨架和开发手册。v3.0 起实行三人分工，实现位于三条分工分支，各自按手册第 16 节的契约实现：
+以下分工沿用开发手册 v3.0。主分支已合并 [PR #1](https://github.com/YukinoShelly/LSH-image/pull/1)，并接入 S/M 档实测、两种只读索引、Copydays 演示及 E1–E13 的结果。
 
 | 分支 | 成员 | 负责内容 | 状态 |
 | --- | --- | --- | --- |
-| `main` | — | 演示骨架、开发手册 v3.0 | 基线 |
-| `feat/spark-pipeline` | B，以及 A/C 已交付的实现 | `conf/`、`common/`、`pipeline/`（B-3/B-4/B-5/B-6）、`eval/spark_metrics.py`、`data_prep/`、`features/`、`figures/`、`demo/export_index.py` 与 `demo/providers/lsh.py`（C-5） | 可提 PR：B 四条门槛全部达成，C 的最后一条门槛（C-5）也已达成 |
-| `feat/algo-eval` | A | 手册 §18 为 A 规划的 `lsh/`、`eval/`、E2/E3 | 分支尚未在远端创建；A 已交付的实现目前在 `feat/spark-pipeline` |
-| `feat/data-feature-demo` | C | 手册 §18 为 C 规划的数据、特征、图表、E1 | 分支尚未在远端创建；C 已交付的实现目前在 `feat/spark-pipeline` |
+| `main` | — | 开发手册、算法、流水线与演示 | [整体验收与复现](docs/项目现状与待实现功能.md) |
+| `feat/algo-eval` | A | `lsh/` 三族纯函数、`eval/` 指标与暴力真值、E2 参数理论与实测 | E2、E3、E6、E9、E13 已有实测 |
+| `feat/spark-pipeline` | B | `conf/`、`common/`、分布式白化、Spark 运行参数、`pipeline/` | 已接入建桶、重排、连通分量和代价采集 |
+| `feat/data-feature-demo` | C | `data_prep/` 数据打包、`features/` 特征提取与 pHash、`figures/` 图表、E1/E7、演示与报告 | 本地联调通过 |
 | `feat/dpp` | — | **已废弃**：按手册 v2.0 完成的一次性原型 | 存档，不合入 |
 
 `feat/dpp` 是 v2.0 时期的原型（LSH 算法原型、数据打包、特征提取、E1、白化），内容已被上面三条分支按 v3.0 契约重写取代。该分支仅为查阅保留，对应提交另有标签 `archive/v2-prototype`；**不要基于它开发，也不要合并进 `main`**。手册 v2.0 已从 `main` 删除。
 
-### 已有实测结果（S 档，32,098 张：Holidays 1,491 + Caltech-256 30,607；500 查询 / 991 正例）
+### 历史选型实测结果（S 档，32,098 张：Holidays 1,491 + Caltech-256 30,607；500 查询 / 991 正例）
 
 | 特征 | mAP |
 | --- | --- |
@@ -29,13 +29,49 @@
 | ResNet-50 + GeM（2048-d） | 0.8043 |
 | DINOv2 + PCA 白化（256-d） | 0.8720 |
 
-暴力真值已用 `faiss.IndexFlatIP` 交叉验证（Top-100 重合度 1.0000）；手写 pHash 与 `imagehash.phash` 逐位一致（512/512）。参数网格显示单一 `(b, r)` 无法同时满足召回 ≥ 0.95 与候选率 ≤ 5%，多探针必要——详见 [项目现状与待实现功能](docs/项目现状与待实现功能.md)。
+暴力真值已用 `faiss.IndexFlatIP` 交叉验证（Top-100 重合度 1.0000）；手写 pHash 与 `imagehash.phash` 逐位一致（512/512）。参数网格显示单一 `(b, r)` 无法同时满足召回 ≥ 0.95 与候选率 ≤ 5%，增加探针时也会扩大候选集。详见 [项目现状与待实现功能](docs/项目现状与待实现功能.md)。
 
-端到端与分布式部分也已实测：SimHash (b=128, r=10) 的 mAP 损失 ≤ 0.01（8/9 组配置达标）；`--provider lsh` 的服务路径在 500 个 Holidays 查询上取得 mAP@100 **0.8627**，与离线 E3 的 0.8618 相差 +0.0009；E4/E5/E8/E10/E11 各自给出规模、并行度、倾斜治理、重排模式与连通分量的实测 CSV。重排模式的交叉点落在**分区数**上：8 分区时 broadcast 在 32k–160k 全程领先（1.10–1.50×），同一个 160k 库把分区提到 32 后 join 反超（71.5 s vs 88.6 s）。E12 把同一份 4,108,544 对输入交给 Hadoop 1.2.1 建桶，两个引擎的桶表逐桶一致，Spark 快 3.7 倍、Shuffle 字节少 3 倍。E9 用 5 个投影种子重测两组关键配置：mAP 0.8637±0.0013（m=0）与 0.8715±0.0003（m=1），种子的影响小于 0.01 的损失预算。
+### 合并版验收
 
-### 尚未实现
+- [总报告](docs/报告-总报告.md)汇总分工、实验范围与局限。[实验报告 Word](docs/LSH图像检索实验报告.docx)包含 14 页正文与附录。
+- 真实 M 档共有 57,098 张图。[Spark 端到端对照](results/metrics_e03.csv)在 128 带、每带 10 位、m=2 时得到 mAP 0.8492、Recall@100 94.26%、候选率 32.30%。
+- [额外的二次筛选对照](results/e03_binary_filter.csv)用另一组参数和 4,096 位签名，将 M 档精确重排比例限制在 4.9984%，Recall@100 为 99.306%。原始候选率为 63.12%，仍超过手册的 5% 目标。
+- [在线正反例记录](results/integration_checks.json)包含 8 个正常请求、14 个错误请求及按独立标注重算的混淆矩阵。下方的真实演示依赖本地数据，固定样例可从干净检出直接启动。
 
-A 侧的 E6、E13（Should / Could）与 C 侧 E1 的三格消融（多尺度 / 4 方向 / αQE）。报告三章与统稿已完成：A-9、B-10、C-9 与[总报告](docs/报告-总报告.md)。M/L 档缺 MIRFLICKR-25K 与 COCO 数据，Copydays 无公开来源，故 E7 暂缓。
+### 成员 C 的交付与复验
+
+- 在相同的 500 个 Holidays 查询上，单尺度 / 白化 / 四方向 / αQE 的 mAP 依次为 S 档 0.8699、0.8721、0.8489、0.8577，M 档 0.8520、0.8502、0.8363、0.8382。三尺度只在 MINI 上测量。上表保留历史三模型选型，E2、E3 沿用同批白化基线。参阅[正式结果](results/metrics_e01.csv)和[独立 MINI 消融](results/e01_ablation_mini.csv)。
+- S 档每隔 10 个查询取一个，分别用 m=0、1、2 上传。[150 次线上与离线对照](results/c05_online_s.csv)的候选数、Top-10 顺序和 Recall@100 全部一致。
+- E7 完成官方 strong 和两组本地对照。精确率至少 95% 时，强变换并集最高召回率为 10.48%。[阈值扫描](results/e07_pr_copydays.csv)和[最佳 F1 汇总](results/e07_summary_copydays.csv)保留来源。官方裁剪与 JPEG 包仍缺，不能据本地对照判定官方指标达标。
+- ECharts 5.6.0 随服务离线加载，保留其 LICENSE、NOTICE。B 分支 `e58de40` 提供自连接、连通分量、相关单测及 E4/E5/E8/E11 原始 CSV。原有 fixture 与反序提供者继续用于回归验证。
+- [学院格式实验报告](docs/LSH图像检索实验报告.docx) · [C 答辩页](docs/LSH图像检索-数据与特征答辩.pptx) · [三分钟演示](docs/browser-demo.md) · [数据来源与校验](data_prep/download.md)
+
+### 用准备好的索引启动
+
+```bash
+./demo/start_local.sh
+```
+
+默认仅监听本机。打开[检索](http://127.0.0.1:5056/?k=10)、[按簇浏览](http://127.0.0.1:5056/?view=duplicates)或[实验看板](http://127.0.0.1:5056/?view=experiments)。支持用 `PORT` 和 `LSH_DEMO_INDEX` 覆盖端口和索引目录。上传图片需本地 DINOv2 源码与权重。正式数据、特征、索引和模型不入 Git。
+
+### 从原始图像复现
+
+按[数据来源文档](data_prep/download.md)取得文件并打包，配置 `DINOV2_REPO`、`TORCH_HOME`。以下命令使用项目根目录和已激活的虚拟环境，默认导出至新目录。已有同名索引时请另选目录，防止覆盖运行中的服务。
+
+```bash
+export LSH_DATA_ROOT="$PWD/data/full" LSH_FEATURES_DIR="$PWD/data/full/features"
+export LSH_RESULTS_ROOT="$PWD/data/full/results/s"
+python -m features.extract --parquet data/full/parquet/{holidays,caltech256} \
+  --out data/full/features --tier S --model dinov2 --threads 7 --batch-size 24
+python -m features.whiten --tier S --local
+python -m experiments.e01_feature --features data/full/features --ground-truth data/full/parquet \
+  --models dinov2 --tier S --merge --four-rotations data/full/parquet/holidays --out results
+python -m demo.export_gallery --tier S --out data/full/index \
+  --example-ids 10000000 10000179 10000352 10000519 10000701 10000880 10001155 10001353
+python -m figures.make_figs --results results --out figures
+```
+
+M 档提取时再加入 `data/full/parquet/mirflickr`，将档位改为 M 并把 `LSH_RESULTS_ROOT` 指向 `data/full/results/m`。在配置副本中设 `feature.train_datasets: [caltech256, mirflickr]`，运行白化时加 `--config <配置副本>`。两档的参数须分别保存。查阅[手测及自动核对](docs/browser-demo.md)复验在线路径。用 `--workers 2 --threads-per-task 3` 可启用单机多进程提取。
 
 ## 本地运行
 
@@ -50,26 +86,16 @@ python -m demo.app --host 127.0.0.1 --port 5000
 
 打开[检索首页](http://127.0.0.1:5000/)，点击“一键试搜样例”，也可以上传[同一张查询图](demo/media/query-hit.png)。两种输入的首张结果均为 `ref-02`。进入近重复视图可在同一画框查看原图与裁剪调色后的变体。
 
-接入真实索引（Holidays + Caltech-256 的 S 档，需要 `~/data` 与 `~/results` 下的离线产物），在同一个页面得到真实 Top-k、真实近重复簇与实验曲线：
-
-```bash
-python -m demo.export_index --algo simhash --tier S     # 约 6 秒，导出到 ~/results/demo_index_simhash_s
-python -m experiments.e11_cc --algo mih --thresholds 0.875,0.90625,0.9375 \
-    --write-clusters 0.875                              # 让去重视图有簇可读（约 5 分钟）
-python -m demo.app --provider lsh --index-dir ~/results/demo_index_simhash_s \
-    --results-dir ~/results                             # m 滑块、真实簇、ECharts 看板
-```
-
-`--results-dir` 需要同时给 `--index-dir`（簇里的缩略图只有导出的索引能提供）；不给任何参数时仍是仓库内的固定样例演示，页面与接口与之前完全一致。
+在 LSH 模式下，拖动多探针滑块可对照同一张图片在 `m=0/1/2` 下的候选数和候选率。需要同时查看召回率@100 时，启动服务时加上 `--measure-recall`。[多探针手测步骤](docs/browser-demo.md#多探针检索手测)
 
 ## 接口
 
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /api/examples` | 获取可选样例与缩略图 |
-| `POST /api/search` | 按文件或样例 ID 检索，可指定 `k` |
-| `GET /api/duplicates` | 获取演示图对和变体类型 |
-| `GET /api/experiments` | 获取实验列表，读取 `results/metrics_*.csv`（实验看板待实现） |
+| `POST /api/search` | 按文件或样例 ID 检索，可指定返回张数 `k` 和额外探针数 `m` |
+| `GET /api/duplicates` | 读取固定图对或已导出的 E7 连通簇、距离和阈值 |
+| `GET /api/experiments` | 按索引格式提供 E1–E13 实测行或分组实验表 |
 
 ```bash
 curl -fsS -F 'image=@demo/media/query-hit.png' -F 'k=5' http://127.0.0.1:5000/api/search
@@ -92,10 +118,6 @@ python tests/http_read_views_smoke.py --base-url http://127.0.0.1:5000 --output 
 ## 文档
 
 - [开发手册 v3.0](docs/LSH图像检索-开发手册v3.0.md)
-- [总报告（统稿）](docs/报告-总报告.md)
-- [算法与评测（A-9 报告章节）](docs/报告-算法与复杂度.md)
-- [分布式设计（B-10 报告章节）](docs/报告-分布式设计.md)
-- [数据、特征、近重复与系统实现（C-9 报告章节）](docs/报告-数据特征与系统.md)
 - [数据与产物的路径约定](docs/路径约定.md)
 - [API 契约与错误码](demo/contract/api_contract.md)
 - [检索适配器与浏览器测试](demo/contract/provider_integration.md)

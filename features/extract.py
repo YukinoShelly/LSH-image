@@ -10,7 +10,7 @@ Contract (C-3 + 16.2):
   CLIP ViT-B/32;
 * the **single-process and Spark versions must share one preprocessing and
   inference function** and agree to 1e-4 -- that is the acceptance line, and the
-  reason :func:`extract_rows` is the single place that touches pixels;
+  reason :func:`encode_images` is shared with the online query path;
 * multi-scale (6.3) and the query-side 4-orientation option are supported.
 
 Two environment facts this module works around, both documented in
@@ -22,7 +22,10 @@ through the mirror for the CLIP weights.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import islice
+from multiprocessing import get_context
 from pathlib import Path
+import argparse
 import io
 import json
 import os
@@ -209,18 +212,21 @@ def extract_rows(
     batch_size: int = 32,
     threads: int = 1,
 ) -> list[tuple[int, np.ndarray]]:
-    """Encode one partition. **The only function that touches pixels.**
-
-    Multi-scale averaging happens after the per-scale forward passes and before
-    the final L2 normalization, following handbook 6.3.
-    """
+    """Decode a packed partition and use the same encoder as online queries."""
     torch.set_num_threads(max(1, int(threads)))
     items = list(rows)
     if not items:
         return []
     ids = [int(image_id) for image_id, _ in items]
     images = [_to_image(blob) for _, blob in items]
+    return list(zip(ids, encode_images(images, spec, sizes, batch_size)))
 
+
+def encode_images(images: Sequence[Image.Image], spec: ModelSpec, sizes: Sequence[int],
+                  batch_size: int = 32) -> np.ndarray:
+    """Encode oriented RGB images, averaging across scales before L2 normalization."""
+    if not images or not sizes or batch_size < 1:
+        raise ValueError("expected images, crop sizes and a positive batch size")
     accumulated: np.ndarray | None = None
     for size in sizes:
         transform = spec.transform_for_size(int(size))
@@ -237,8 +243,16 @@ def extract_rows(
 
     matrix = _normalize_rows(accumulated / float(len(sizes)))
     if matrix.shape[1] != spec.dim:
-        raise SystemExit(f"{spec.name} produced {matrix.shape[1]} dims, expected {spec.dim}")
-    return list(zip(ids, matrix))
+        raise ValueError(f"{spec.name} produced {matrix.shape[1]} dims, expected {spec.dim}")
+    return matrix
+
+
+def encode_orientations(images, spec, sizes, batch_size=32):
+    """Keep four query vectors separate, for a max over gallery similarities."""
+    rotations = (None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180,
+                 Image.Transpose.ROTATE_270)
+    views = [image if op is None else image.transpose(op) for image in images for op in rotations]
+    return encode_images(views, spec, sizes, batch_size).reshape(len(images), 4, spec.dim)
 
 
 def _read_shard(shard: Path) -> list[tuple[int, bytes]]:
@@ -279,6 +293,41 @@ def extract_single_process(
     if not ids:
         raise SystemExit("no images were read")
     return np.asarray(ids, dtype=np.int64), np.stack(chunks)
+
+
+def _start_worker(model_name, sizes, batch_size, threads):
+    # Spawn avoids inheriting PyTorch's active thread pool. Each worker owns its model.
+    global _worker_args
+    torch.set_num_threads(threads)
+    _worker_args = (build_model(model_name), sizes, batch_size, threads)
+
+
+def _encode_batch(rows):
+    return extract_rows(rows, *_worker_args)
+
+
+def extract_local_pool(parquet_dirs, model_name, sizes, workers, batch_size=32,
+                       threads_per_task=1, limit=None):
+    """Stream bounded record batches to independent CPU workers, preserving ID order."""
+    def batches():
+        remaining = limit
+        for directory in parquet_dirs:
+            for shard in sorted(Path(directory).glob("part-*.parquet")):
+                for batch in pq.ParquetFile(shard).iter_batches(batch_size=batch_size, columns=["id", "bytes"]):
+                    if remaining is not None:
+                        if remaining <= 0:
+                            return
+                        batch = batch.slice(0, remaining)
+                        remaining -= batch.num_rows
+                    yield list(zip(batch.column(0).to_pylist(), batch.column(1).to_pylist()))
+
+    args = (model_name, sizes, batch_size, threads_per_task)
+    with get_context("spawn").Pool(workers, initializer=_start_worker, initargs=args) as pool:
+        records = [pair for batch in pool.imap(_encode_batch, batches()) for pair in batch]
+    if not records:
+        raise ValueError("no images were read")
+    ids, vectors = zip(*records)
+    return np.asarray(ids, dtype=np.int64), np.stack(vectors)
 
 
 def extract_spark(
@@ -323,10 +372,8 @@ def extract_spark(
 
     def encode_partition(items):
         local_spec = build_model(model_name)
-        # mapPartitions hands us an iterator, so materialise before batching
-        rows_in_partition = list(items)
-        for start in range(0, len(rows_in_partition), batch_size):
-            chunk = rows_in_partition[start:start + batch_size]
+        items = iter(items)
+        while chunk := list(islice(items, batch_size)):
             yield from extract_rows(chunk, local_spec, sizes, batch_size, threads_per_task)
 
     try:
@@ -397,6 +444,7 @@ def main(argv=None) -> int:
     parser.add_argument("--scales", default="1.0", help="逗号分隔，如 1.0,0.707,1.414")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=1, help="单机进程数，每个进程使用 --threads-per-task 个线程")
     parser.add_argument("--spark", default=None,
                         help="给了 master（如 local[8] 或 spark://127.0.0.1:7077）就走分布式")
     parser.add_argument("--partitions", type=int, default=8)
@@ -405,8 +453,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     scales = [float(value) for value in args.scales.split(",") if value.strip()]
-    if not scales:
-        parser.error("--scales must contain at least one factor")
+    if not scales or any(not np.isfinite(scale) or scale <= 0 for scale in scales):
+        parser.error("--scales must contain positive finite factors")
+    if min(args.workers, args.threads, args.threads_per_task, args.batch_size) < 1:
+        parser.error("thread, worker and batch sizes must be positive")
+    if args.spark and args.workers != 1:
+        parser.error("--workers is only for local extraction")
     started = time.time()
     spec = build_model(args.model)
     sizes = scale_sizes(args.model, scales)
@@ -423,6 +475,9 @@ def main(argv=None) -> int:
             threads_per_task=args.threads_per_task,
             limit=args.limit,
         )
+    elif args.workers > 1:
+        ids, matrix = extract_local_pool(args.parquet, args.model, sizes, args.workers,
+                                         args.batch_size, args.threads_per_task, args.limit)
     else:
         ids, matrix = extract_single_process(
             args.parquet, spec, sizes,

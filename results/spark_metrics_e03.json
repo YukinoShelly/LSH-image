@@ -259,5 +259,92 @@
    "disk_spilled_bytes": 0
   },
   "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "M",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "0"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "local-1797402790692",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 60.7,
+   "shuffle_read_bytes": 83193270,
+   "shuffle_write_bytes": 74347944,
+   "num_tasks": 547,
+   "executor_run_ms": 186355,
+   "num_complete_tasks": 547,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "M",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "1"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "local-1797402790692",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 56.4,
+   "shuffle_read_bytes": 108694679,
+   "shuffle_write_bytes": 99899253,
+   "num_tasks": 547,
+   "executor_run_ms": 187682,
+   "num_complete_tasks": 547,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "M",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "2"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "local-1797402790692",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 60.2,
+   "shuffle_read_bytes": 133686139,
+   "shuffle_write_bytes": 124904177,
+   "num_tasks": 547,
+   "executor_run_ms": 207348,
+   "num_complete_tasks": 547,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
  }
 ]

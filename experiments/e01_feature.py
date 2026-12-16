@@ -10,14 +10,8 @@ E1 has two halves:
 Rows are written with the unified experiment header of contract 16.5 so that
 ``figures/make_figs.py`` and the report pick them up without special cases.
 
-Ablations whose inputs do not exist yet are reported as skipped, with the reason
-and the command that would produce them -- never silently omitted and never
-filled with a guess:
-
-* ``+whitening`` needs ``features/white_<model>_<tier>.parquet`` (B-2);
-* ``+multi-scale`` needs a re-extraction with ``--scales`` (C-3, hours of CPU);
-* ``+4-orientation`` and ``+alphaQE`` are query-side transforms and belong to the
-  retrieval pipeline, not to a library-side feature file.
+Use --multiscale for independently extracted gallery vectors and --four-rotations
+for packed query images. Alpha-QE uses the single-scale raw gallery.
 """
 
 from __future__ import annotations
@@ -25,13 +19,16 @@ from __future__ import annotations
 import argparse
 import csv
 from pathlib import Path
-import sys
+import time
+
+from eval.metrics import average_precision
 
 import numpy as np
 
 from eval.brute_force import (
     align_ground_truth,
     evaluate,
+    positives_for,
     load_feature_matrix,
     load_ground_truth,
 )
@@ -91,6 +88,62 @@ def row(exp: str, tier: str, algo: str, feature: str, mAP: float,
     }
 
 
+def query_scores(matrix, query_rows, *, orientations=None, topn=3, alpha=3.0):
+    """One independent query transformation at a time. Exclude self in both passes."""
+    vectors = matrix[query_rows]
+    if orientations is not None:
+        if orientations.shape != (len(query_rows), 4, matrix.shape[1]):
+            raise ValueError("four aligned views required for every query")
+        scores = (orientations @ matrix.T).max(axis=1)
+    else:
+        if not 0 < topn < len(matrix) or not np.isfinite(alpha) or alpha <= 0:
+            raise ValueError("invalid QE parameters")
+        initial = vectors @ matrix.T
+        initial[np.arange(len(query_rows)), query_rows] = -np.inf
+        top = np.argsort(-initial, axis=1, kind="stable")[:, :topn]
+        weights = np.maximum(0, np.take_along_axis(initial, top, axis=1)) ** alpha
+        expanded = vectors + (matrix[top] * weights[..., None]).sum(axis=1)
+        expanded /= np.maximum(np.linalg.norm(expanded, axis=1, keepdims=True), 1e-12)
+        scores = expanded @ matrix.T
+    scores[np.arange(len(query_rows)), query_rows] = -np.inf
+    return scores
+
+
+def query_views(parquet, query_ids, threads):
+    import pyarrow.parquet as pq
+    import torch
+    from features.extract import _to_image, build_model, encode_orientations
+
+    torch.set_num_threads(threads)
+    spec = build_model("dinov2")
+    paths = sorted(parquet.rglob("*.parquet")) if parquet.is_dir() else [parquet]
+    wanted = set(map(int, query_ids))
+    images = {}
+    for path in paths:
+        if not wanted.intersection(pq.read_table(path, columns=["id"])["id"].to_pylist()):
+            continue
+        for batch in pq.ParquetFile(path).iter_batches(columns=["id", "bytes"], batch_size=64):
+            for entry in batch.to_pylist():
+                if entry["id"] in wanted:
+                    images[entry["id"]] = entry["bytes"]
+    if images.keys() != wanted:
+        raise ValueError("missing packed query images")
+    return np.concatenate([
+        encode_orientations([_to_image(images[i]) for i in query_ids[start:start + 8]], spec, [224])
+        for start in range(0, len(query_ids), 8)
+    ])
+
+
+def query_metrics(scores, query_rows, ids, groups):
+    aps, recalls = [], []
+    for query, scores_row in zip(query_rows, scores):
+        positives = positives_for(query, groups, ids)
+        ranked = ids[np.argsort(-scores_row, kind="stable")[:-1]]
+        aps.append(average_precision(ranked, positives))
+        recalls.append(np.isin(positives, ranked[:100]).mean())
+    return float(np.mean(aps)), float(np.mean(recalls))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="E1 特征选型与消融（C-8）")
     parser.add_argument("--features", type=Path, required=True)
@@ -98,6 +151,13 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="results/ 目录")
     parser.add_argument("--tier", default="S")
     parser.add_argument("--models", nargs="+", default=list(CANDIDATES))
+    parser.add_argument("--multiscale", type=Path)
+    parser.add_argument("--four-rotations", type=Path, metavar="IMAGE_PARQUET")
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--qe-topn", type=int, default=3)
+    parser.add_argument("--alpha", type=float, default=3.)
+    parser.add_argument("--merge", action="store_true",
+                        help="仅更新本次实际测量的特征，保留同档其他模型的历史行")
     args = parser.parse_args(argv)
 
     gt_ids, gt_groups, gt_is_query = load_ground_truth(args.ground_truth)
@@ -124,7 +184,7 @@ def main(argv=None) -> int:
 
     # ---- ablations -------------------------------------------------------
     print("=== E1 消融 ===")
-    white = find_feature(args.features, "dinov2", tier)
+    raw = args.features / f"raw_dinov2_{tier.lower()}.parquet"
     white_candidates = [args.features / f"features_dinov2_white256.npy",
                         args.features / f"white_dinov2_{tier.lower()}.parquet"]
     white_path = next((path for path in white_candidates if path.is_file()), None)
@@ -140,20 +200,56 @@ def main(argv=None) -> int:
     else:
         skipped.append(("+whitening", "缺少白化特征：python -m features.whiten --spark"))
 
-    multi = args.features / f"raw_dinov2_{tier.lower()}_multiscale.parquet"
-    skipped.append(("+multi-scale",
-                    "需要重新提取（features.extract --scales 1.0,0.707,1.414），CPU 约 2-3 小时"))
-    skipped.append(("+4-orientation",
-                    "查询端变换，属于检索流水线（需 B-4），不在库端特征文件里"))
-    skipped.append(("+alphaQE",
-                    "查询端扩展，属于检索流水线（需 B-4）"))
+    multi = args.multiscale or args.features / f"raw_dinov2_{tier.lower()}_multiscale.parquet"
+    if raw.is_file():
+        matrix, ids = load_feature_matrix(raw)
+        groups, is_query = align_ground_truth(ids, gt_ids, gt_groups, gt_is_query)
+        queries = np.flatnonzero(is_query)
+        if multi.is_file():
+            vectors, other_ids = load_feature_matrix(multi)
+            if not np.array_equal(np.sort(ids), np.sort(other_ids)):
+                raise ValueError("multi-scale gallery differs from baseline")
+            g, q = align_ground_truth(other_ids, gt_ids, gt_groups, gt_is_query)
+            result = evaluate(vectors, other_ids, g, q)
+            rows.append(row("e01", tier, "ablation", "dinov2+multi-scale", result["mAP"],
+                            result["pos_recall@100"], result["elapsed_seconds"], multi.name))
+        elif args.multiscale:
+            parser.error(f"缺少指定的多尺度文件 {multi}")
+        else:
+            skipped.append(("+multi-scale", "需提供 --multiscale"))
+        for variant in ("4-orientation", "alphaQE"):
+            started = time.perf_counter()
+            if variant == "4-orientation":
+                if not args.four_rotations:
+                    skipped.append((variant, "需提供 --four-rotations 图像目录"))
+                    continue
+                views = query_views(args.four_rotations, ids[queries], args.threads)
+                scores = query_scores(matrix, queries, orientations=views)
+                notes = "max similarity over 0/90/180/270 degrees"
+            else:
+                scores = query_scores(matrix, queries, topn=args.qe_topn, alpha=args.alpha)
+                notes = f"n={args.qe_topn}, alpha={args.alpha:g}, positive cosine"
+            ap, recall = query_metrics(scores, queries, ids, groups)
+            rows.append(row("e01", tier, "ablation", f"dinov2+{variant}", ap, recall,
+                            time.perf_counter() - started, notes))
+            print(variant, ap, recall)
+    else:
+        skipped.append(("DINOv2 消融", "缺少原始单尺度向量"))
 
     print()
     for name, reason in skipped:
         print(f"  跳过 {name:<22} {reason}")
 
+    if not rows:
+        parser.error("没有可评测的特征，保留已有结果")
     args.out.mkdir(parents=True, exist_ok=True)
-    target = args.out / "metrics_e01.csv"
+    # Keep development runs outside the official S/M/L experiment table.
+    target = args.out / ("e01_ablation_mini.csv" if tier == "MINI" else "metrics_e01.csv")
+    if args.merge and target.is_file():
+        measured = {r["feature"] for r in rows}
+        with target.open(encoding="utf-8", newline="") as handle:
+            rows.extend(r for r in csv.DictReader(handle)
+                        if r["tier"] == tier and r["feature"] not in measured)
     total = write_unified_csv(target, rows, tier)
     print()
     print(f"=== 已写入 {target}（契约 16.5 统一表头，本次 {len(rows)} 行，文件共 {total} 行）===")

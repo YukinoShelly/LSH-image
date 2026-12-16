@@ -80,8 +80,8 @@ def _parse_probe_count() -> int | None:
     if not values:
         return None
     raw = values[0]
-    if len(values) != 1 or not isinstance(raw, str) or re.fullmatch(r"[0-9]+", raw) is None:
-        raise QueryValidationError("invalid_m", "多探针数 m 必须是非负整数，且不能重复。")
+    if len(values) != 1 or not isinstance(raw, str) or raw not in ("0", "1", "2"):
+        raise QueryValidationError("invalid_m", "多探针数 m 只能为 0、1、2，且不能重复。")
     return int(raw)
 
 
@@ -93,6 +93,8 @@ def _run_search(provider: SearchProvider, query: QueryImage, k: int, m: int | No
     it, so they are called with ``(query, k)`` exactly as before -- and an
     explicit ``m > 0`` gets a 400 instead of being silently ignored.
     """
+    if hasattr(provider, "max_probes"):
+        return provider.search(query, k, m=0 if m is None else m)
     limit = getattr(provider, "probe_limit", None)
     if m is None:
         return provider.search(query, k)
@@ -143,7 +145,12 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
     @app.get("/")
     def index():
         if (demo_dir / "templates" / "index.html").is_file():
-            return render_template("index.html")
+            library = getattr(image_catalog, "index", None)
+            limit = getattr(search_provider, "max_probes", getattr(search_provider, "probe_limit", None))
+            indexed = getattr(image_catalog, "lsh_index", None)
+            return render_template("index.html", library=library, max_probes=limit,
+                                   indexed_count=getattr(indexed, "images", 0),
+                                   default_probes=app.config.get("DEFAULT_PROBES", 0))
         return Response(PLACEHOLDER, content_type="text/html; charset=utf-8")
 
     @app.get("/api/examples")
@@ -161,6 +168,8 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
     @app.post("/api/search")
     def search():
         query, k, m = _parse_query(image_catalog)
+        if m is None and hasattr(search_provider, "max_probes"):
+            m = app.config.get("DEFAULT_PROBES", 0)
         outcome = _run_search(search_provider, query, k, m)
         return jsonify(outcome.to_dict(_request_id()))
 
@@ -194,7 +203,8 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
 
 
 def build_app(provider: str = "fixture", index_dir: Path | None = None, probes: int = 0,
-              results_dir: Path | None = None) -> Flask:
+              results_dir: Path | None = None, *, duplicates_dir: Path | None = None,
+              measure_recall: bool = False) -> Flask:
     """Build the app for one provider name (handbook C-5: ``fixture|lsh``).
 
     ``fixture`` is the default and is exactly ``create_app()`` when no index is
@@ -212,8 +222,28 @@ def build_app(provider: str = "fixture", index_dir: Path | None = None, probes: 
         raise SystemExit("--provider lsh 需要 --index-dir（先跑 python -m demo.export_index）")
     if results_dir is not None and index_dir is None:
         raise SystemExit("--results-dir 需要同时给 --index-dir：去重簇要给图库缩略图")
+    if probes not in (0, 1, 2):
+        raise SystemExit("--probes 只能取 0、1 或 2")
+    gallery = index_dir is not None and (Path(index_dir) / "index.sqlite3").is_file()
+    if (measure_recall or duplicates_dir is not None) and not (gallery and provider == "lsh"):
+        raise SystemExit("--measure-recall 与 --duplicates-dir 需要 demo.export_gallery 导出的真实索引")
     if index_dir is None:
         return create_app()
+    if gallery:
+        from .providers import gallery as live
+        if provider != "lsh":
+            raise SystemExit("带图库样例的索引需要 --provider lsh")
+        if (Path(index_dir) / "buckets.sqlite").exists():
+            raise SystemExit("同一目录检测到两种索引，请分别导出")
+        idx = live.LoadedIndex(index_dir)
+        engine = live.LSHSearchProvider(idx, measure_recall=measure_recall)
+        if probes > engine.max_probes:
+            raise SystemExit("--probes 超出当前索引支持范围")
+        app = create_app(provider=engine,
+                         catalog=live.IndexCatalog(idx, results_dir=results_dir,
+                                                   duplicates_dir=duplicates_dir))
+        app.config["DEFAULT_PROBES"] = probes
+        return app
 
     from .providers.lsh import (LoadedIndex, LSHSearchProvider, LshImageCatalog,
                                 SimHashCandidateRetriever)
@@ -229,7 +259,9 @@ def build_app(provider: str = "fixture", index_dir: Path | None = None, probes: 
     if provider == "lsh":
         search_provider = LSHSearchProvider(
             index, retriever=SimHashCandidateRetriever(index, probes=probes))
-    return create_app(provider=search_provider, catalog=catalog)
+    app = create_app(provider=search_provider, catalog=catalog)
+    app.config["DEFAULT_PROBES"] = probes
+    return app
 
 
 def main(argv=None):
@@ -243,10 +275,13 @@ def main(argv=None):
     parser.add_argument("--results-dir", type=Path, default=None,
                         help="离线结果目录（E11 簇与 experiment CSV），去重簇和实验看板读它")
     parser.add_argument("--probes", type=int, default=0, help="默认多探针 m（请求可用 m 覆盖）")
+    parser.add_argument("--duplicates-dir", type=Path, help="E7 的 pairs.json 和缩略图所在目录")
+    parser.add_argument("--measure-recall", action="store_true", help="逐次核对精确余弦前 100 名")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    build_app(args.provider, args.index_dir, args.probes, args.results_dir).run(
+    build_app(args.provider, args.index_dir, args.probes, args.results_dir,
+              duplicates_dir=args.duplicates_dir, measure_recall=args.measure_recall).run(
         host=args.host, port=args.port, debug=False, use_reloader=False)
 
 

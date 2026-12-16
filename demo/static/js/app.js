@@ -7,7 +7,6 @@
   const state = {
     activeView: "search", // "search" | "duplicates" | "experiments"
     k: 10,
-    m: 0, // C-6 多探针数，0/1/2；只有真实检索器会改变候选集
     examples: [],
     query: null,
     lastRequest: null,
@@ -16,18 +15,26 @@
     responseMeta: null,
     searchBadge: ["待检索", "neutral"],
     lightboxIndex: -1,
+    charts: [],
     duplicates: {
       pairs: [],
-      clusters: [],
-      clusterId: null,
       selectedIndex: 0,
       showingSide: "left"
-    },
-    charts: []
+    }
   };
 
   // DOM 引用
   const el = {
+    dupClusterSection: document.getElementById("dupClusterSection"),
+    dupClusterMeta: document.getElementById("dupClusterMeta"),
+    dupClusterList: document.getElementById("dupClusterList"),
+    expCharts: document.getElementById("expCharts"),
+    expChartsNote: document.getElementById("expChartsNote"),
+    chartE2: document.getElementById("chartE2"),
+    chartE3: document.getElementById("chartE3"),
+    chartE4: document.getElementById("chartE4"),
+    chartE5: document.getElementById("chartE5"),
+    chartE11: document.getElementById("chartE11"),
     globalSourceBadge: document.getElementById("globalSourceBadge"),
     searchToolbarActions: document.getElementById("searchToolbarActions"),
     fileInput: document.getElementById("fileInput"),
@@ -44,6 +51,13 @@
     btnRetryExamples: document.getElementById("btnRetryExamples"),
     resultsSummaryText: document.getElementById("resultsSummaryText"),
     resultsSubtleNote: document.getElementById("resultsSubtleNote"),
+    probePanel: document.querySelector(".probe-panel"),
+    probeSlider: document.getElementById("probeSlider"),
+    probeValue: document.getElementById("probeValue"),
+    candidateCount: document.getElementById("candidateCount"),
+    candidateRate: document.getElementById("candidateRate"),
+    recallMetric: document.getElementById("recallMetric"),
+    recallValue: document.getElementById("recallValue"),
     stateLoading: document.getElementById("stateLoading"),
     stateError: document.getElementById("stateError"),
     stateEmpty: document.getElementById("stateEmpty"),
@@ -64,9 +78,6 @@
     dupErrorText: document.getElementById("dupErrorText"),
     dupEmptyBox: document.getElementById("dupEmptyBox"),
     dupContentLayout: document.getElementById("dupContentLayout"),
-    dupClusterSection: document.getElementById("dupClusterSection"),
-    dupClusterMeta: document.getElementById("dupClusterMeta"),
-    dupClusterList: document.getElementById("dupClusterList"),
     dupPairsList: document.getElementById("dupPairsList"),
     dupViewport: document.getElementById("dupViewport"),
     dupActiveImg: document.getElementById("dupActiveImg"),
@@ -86,13 +97,6 @@
     expEmptyBox: document.getElementById("expEmptyBox"),
     expRunsTableWrap: document.getElementById("expRunsTableWrap"),
     expRunsTbody: document.getElementById("expRunsTbody"),
-    expCharts: document.getElementById("expCharts"),
-    expChartsNote: document.getElementById("expChartsNote"),
-    chartE2: document.getElementById("chartE2"),
-    chartE3: document.getElementById("chartE3"),
-    chartE4: document.getElementById("chartE4"),
-    chartE5: document.getElementById("chartE5"),
-    chartE11: document.getElementById("chartE11"),
     // Lightbox
     lightboxModal: document.getElementById("lightboxModal"),
     lightboxBackdrop: document.getElementById("lightboxBackdrop"),
@@ -126,11 +130,7 @@
       empty: el.expEmptyBox,
       content: el.expRunsTableWrap,
       fetchData: api.getExperiments,
-      render: renderExperimentRuns,
-      onStart: () => {
-        disposeCharts();
-        el.expCharts.hidden = true;
-      }
+      render: renderExperimentRuns
     }
   };
 
@@ -169,22 +169,15 @@
     });
   }
 
-  // C-6：多探针滑块（手册 7.4）。m 只改变查询端桶查找次数 B×(1+m)。
-  function updateMButtons() {
-    document.querySelectorAll("[data-m]").forEach((btn) => {
-      const selected = Number(btn.dataset.m) === state.m;
-      btn.classList.toggle("is-active", selected);
-      btn.setAttribute("aria-pressed", String(selected));
-    });
-  }
-
-  function candidateNote(resp, requestSpec) {
-    const parts = [];
-    if (Number.isInteger(resp.candidate_count)) {
-      parts.push(`候选 ${resp.candidate_count} 张（m=${requestSpec.m ?? state.m}）`);
-    }
-    parts.push("点击结果查看完整图像");
-    return parts.join(" · ");
+  function renderProbeMetrics(response) {
+    if (!el.probePanel) return;
+    const size = Number(el.probePanel.dataset.librarySize);
+    const count = response?.candidate_count;
+    const recall = response?.recall_at_100;
+    el.candidateCount.textContent = count === undefined ? "—" : count.toLocaleString("zh-CN") + " 张";
+    el.candidateRate.textContent = count === undefined || !size ? "—" : (100 * count / size).toFixed(1) + "%";
+    el.recallValue.textContent = recall === undefined ? "—" : Math.round(100 * recall) + "%";
+    if (response) el.recallMetric.hidden = recall === undefined;
   }
 
   function hideAllSearchStates() {
@@ -202,6 +195,11 @@
   }
 
   function getActionExample(button) {
+    if (!state.examples.length) return undefined;
+    if (button.id === "btnTryHitExample" && document.body.classList.contains("live-search")) {
+      const current = state.examples.findIndex((ex) => ex.image_id === state.query?.imageId);
+      return state.examples[(current + 1) % state.examples.length];
+    }
     if (button.dataset.tryExample === "other") {
       return state.examples.find((example) => example.image_id !== state.query?.imageId);
     }
@@ -268,6 +266,8 @@
       el.queryPreviewImg.removeAttribute("src");
     }
     el.queryIdText.textContent = state.query.displayLabel;
+    const liveLabel = document.getElementById("liveQueryLabel");
+    if (liveLabel) liveLabel.textContent = state.query.displayLabel;
     el.queryTitleText.textContent = state.query.title;
     el.queryOriginTag.textContent = state.query.mode === "upload" ? "本地上传图像" : "库内预置样例";
     updateExamplesSelection();
@@ -329,10 +329,12 @@
 
   async function executeSearch(requestSpec) {
     const token = ++state.searchToken;
+    if (el.probeSlider) requestSpec = { ...requestSpec, m: el.probeSlider.valueAsNumber };
     state.lastRequest = requestSpec;
     state.results = [];
     closeLightbox();
 
+    renderProbeMetrics();
     showLoadingState();
 
     try {
@@ -344,6 +346,7 @@
       const { results } = resp;
       state.results = results;
       state.responseMeta = resp;
+      renderProbeMetrics(resp);
 
       el.requestIdText.textContent = resp.request_id;
       el.responseStatusText.textContent = `status=${resp.status} · source=${resp.source}`;
@@ -369,8 +372,12 @@
       el.resultsGallery.hidden = false;
       renderGalleryResults(results);
       const sourceText = formatSourceLabel(resp.source, resp.status);
-      el.resultsSummaryText.textContent = `返回 ${results.length} 张匹配图像（请求上限 k=${requestSpec.k}）`;
-      el.resultsSubtleNote.textContent = candidateNote(resp, requestSpec);
+      el.resultsSummaryText.textContent = resp.source === "lsh"
+        ? `${results.length} 张相似图片`
+        : `返回 ${results.length} 张匹配图像（请求上限 k=${requestSpec.k}）`;
+      el.resultsSubtleNote.textContent = resp.source === "lsh"
+        ? "按余弦相似度从高到低排列 · 点击图片放大"
+        : "点击结果查看完整图像";
       setSearchBadge(sourceText, "source");
     } catch (err) {
       if (token !== state.searchToken) return;
@@ -406,7 +413,7 @@
       displayLabel: example.image_id
     };
     updateQueryPanelUI();
-    executeSearch({ imageId: example.image_id, k: state.k, m: state.m });
+    executeSearch({ imageId: example.image_id, k: state.k });
   }
 
   function handleUserFileUpload(file) {
@@ -421,7 +428,7 @@
       displayLabel: file.name || "未命名文件"
     };
     updateQueryPanelUI();
-    executeSearch({ file, k: state.k, m: state.m });
+    executeSearch({ file, k: state.k });
   }
 
   // Lightbox 大图查看器
@@ -470,7 +477,6 @@
     }
 
     screen.phase = "loading";
-    if (screen.onStart) screen.onStart();
     setReadViewBadge(view, screen, `正在读取${screen.name}…`, "neutral");
     screen.sourceBadge.hidden = true;
     screen.loading.hidden = false;
@@ -485,7 +491,7 @@
       const badgeText = `${sourceName} · source=${data.source}`;
       screen.phase = "ready";
       screen.sourceBadge.textContent = badgeText;
-      screen.sourceBadge.hidden = false;
+      screen.sourceBadge.hidden = ["lsh", "csv"].includes(data.source);
       screen.empty.hidden = hasContent;
       screen.content.hidden = !hasContent;
       setReadViewBadge(view, screen, badgeText, data.source === "none" ? "neutral" : "source");
@@ -499,23 +505,66 @@
     }
   }
 
-  function renderDuplicatePairs({ pairs, clusters, clusters_total: clustersTotal,
-                                  threshold, hamming_threshold: hammingThreshold,
-                                  algo, tier }) {
-    state.duplicates = {
-      pairs,
-      clusters: Array.isArray(clusters) ? clusters : [],
-      clusterId: null,
-      selectedIndex: 0,
-      showingSide: "left"
-    };
-    renderDuplicateClusters({ clustersTotal, threshold, hammingThreshold, algo, tier });
-    renderDuplicatePairList();
-    return pairs.length > 0 || state.duplicates.clusters.length > 0;
+  const attackNames = {
+    strong: "强变换 · Copydays", crop: "裁剪 · Copydays", jpeg: "压缩 · Copydays",
+    control_crop: "中心裁剪 · 本地对照", control_jpeg: "JPEG 压缩 · 本地对照"
+  };
+
+  function renderDuplicatePairs({ pairs, clusters, clusters_total, threshold, hamming_threshold, algo, tier }) {
+    if (Array.isArray(clusters) && clusters.length) {
+      state.duplicates = { allPairs: pairs, clusters, clusterId: null };
+      renderDuplicateClusters({ clustersTotal: clusters_total, threshold,
+                                hammingThreshold: hamming_threshold, algo, tier });
+      return displayPairs(pairs);
+    }
+    const filters = document.getElementById("dupFilters");
+    const attack = document.getElementById("dupAttack");
+    const cluster = document.getElementById("dupCluster");
+    const errors = document.getElementById("dupErrors");
+    const previous = document.getElementById("dupPrev");
+    const next = document.getElementById("dupNext");
+    const stage = document.querySelector(".dup-stage");
+    filters.hidden = !pairs.length || !pairs.every(pair => pair.cluster_id);
+    if (filters.hidden) return displayPairs(pairs);
+    pairs = [...pairs].sort((a, b) => Number(b.verified) - Number(a.verified));
+    const clusterIds = new Set(pairs.map(p => p.cluster_id));
+    const mistakes = pairs.filter(p => p.verified === false).length;
+    document.getElementById("dupSubtitle").textContent =
+      `${clusterIds.size} 个连通簇 · ${pairs.length} 对图片 · ${mistakes} 对误匹配。点击图片切换原图与变体。`;
+    attack.replaceChildren(new Option("全部变换", ""));
+    for (const key of new Set(pairs.map(p => p.variant_type))) {
+      attack.add(new Option(attackNames[key] || key, key));
+    }
+    function filterPairs() {
+      const groups = new Map();
+      for (const pair of pairs) {
+        if ((attack.value && pair.variant_type !== attack.value) || (errors.checked && pair.verified)) continue;
+        if (!groups.has(pair.cluster_id)) groups.set(pair.cluster_id, []);
+        groups.get(pair.cluster_id).push(pair);
+      }
+      cluster.replaceChildren();
+      for (const [id, items] of groups) cluster.add(new Option(`簇 ${id} · ${items.length} 对`, id));
+      cluster.disabled = !groups.size;
+      function selectCluster() {
+        const index = cluster.selectedIndex;
+        previous.disabled = index <= 0;
+        next.disabled = index >= groups.size - 1;
+        document.getElementById("dupPosition").textContent = `${index + 1} / ${groups.size}`;
+        stage.hidden = !groups.size;
+        displayPairs(groups.get(cluster.value) || []);
+        if (!groups.size) el.dupPairsList.textContent = "没有符合筛选条件的图对";
+        el.dupPairsList.scrollTop = 0;
+      }
+      cluster.onchange = selectCluster;
+      previous.onclick = () => { cluster.selectedIndex--; selectCluster(); };
+      next.onclick = () => { cluster.selectedIndex++; selectCluster(); };
+      selectCluster();
+    }
+    attack.onchange = errors.onchange = filterPairs;
+    filterPairs();
+    return true;
   }
 
-  // C-6：真实结果才有的簇列表（E11 连通分量）。没有 clusters 字段时整段隐藏，
-  // fixture 演示保持原来的单图对行为。
   function renderDuplicateClusters({ clustersTotal, threshold, hammingThreshold, algo, tier }) {
     const clusters = state.duplicates.clusters;
     const hasClusters = clusters.length > 0;
@@ -564,30 +613,24 @@
       button.classList.toggle("is-selected", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
-    renderDuplicatePairList();
+    const all = state.duplicates.allPairs;
+    displayPairs(clusterId === null ? all : all.filter(pair => pair.cluster_id === clusterId));
   }
 
-  function visibleDuplicatePairs() {
-    const { pairs, clusterId } = state.duplicates;
-    return clusterId === null ? pairs : pairs.filter((pair) => pair.cluster_id === clusterId);
-  }
-
-  function renderDuplicatePairList() {
-    const pairs = visibleDuplicatePairs();
-    state.duplicates.selectedIndex = 0;
+  function displayPairs(pairs) {
+    state.duplicates = { ...state.duplicates, pairs, selectedIndex: 0, showingSide: "left" };
     el.dupPairsList.innerHTML = "";
-    pairs.forEach(({ pair_id, label, left, right, variant_type, hamming_distance: distance }, index) => {
+    pairs.forEach(({ pair_id, label, left, right, variant_type }, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "dup-pair-item";
-      const metric = distance === null || distance === undefined ? "" : ` · d_H=${distance}`;
       btn.innerHTML = `
         <span class="dup-pair-item__thumbs">
           <img src="${escapeAttr(left.thumbnail_url)}" alt="" />
           <img src="${escapeAttr(right.thumbnail_url)}" alt="" />
         </span>
-        <span class="dup-pair-item__label">${escapeHtml(label)} · ${escapeHtml(pair_id)}</span>
-        <span class="dup-pair-item__type">${escapeHtml(left.image_id)} ↔ ${escapeHtml(right.image_id)} (${escapeHtml(variant_type)}${metric})</span>
+        <span class="dup-pair-item__label">${escapeHtml(label)} · ${escapeHtml(attackNames[variant_type] || pair_id)}</span>
+        <span class="dup-pair-item__type">${escapeHtml(left.image_id)} ↔ ${escapeHtml(right.image_id)}</span>
       `;
       btn.addEventListener("click", () => {
         selectDuplicatePair(index);
@@ -595,7 +638,7 @@
       el.dupPairsList.appendChild(btn);
     });
     if (pairs.length > 0) selectDuplicatePair(0);
-    if (pairs.length === 0) el.dupDistanceMeta.textContent = "该簇没有可显示的内边";
+    return pairs.length > 0;
   }
 
   function selectDuplicatePair(index) {
@@ -609,15 +652,17 @@
   }
 
   function renderActiveDuplicatePair() {
-    const pair = visibleDuplicatePairs()[state.duplicates.selectedIndex];
+    const pair = state.duplicates.pairs[state.duplicates.selectedIndex];
     if (!pair) return;
 
     const { left, right } = pair;
     const isLeft = state.duplicates.showingSide === "left";
     const current = isLeft ? left : right;
 
-    el.btnShowLeft.textContent = `原图（${left.image_id}）`;
-    el.btnShowRight.textContent = `变体（${right.image_id}）`;
+    const role = pair.score != null ? "图 A" : pair.verified === false ? "候选图" : "原图";
+    const rightRole = pair.score != null ? "图 B" : "变体";
+    el.btnShowLeft.textContent = `${role}（${left.image_id}）`;
+    el.btnShowRight.textContent = `${rightRole}（${right.image_id}）`;
     el.btnShowLeft.classList.toggle("is-active", isLeft);
     el.btnShowRight.classList.toggle("is-active", !isLeft);
     el.btnShowLeft.setAttribute("aria-pressed", String(isLeft));
@@ -625,37 +670,27 @@
 
     el.dupActiveImg.src = current.thumbnail_url;
     el.dupActiveImg.alt = current.title;
-    el.dupActiveRoleBadge.textContent = `${isLeft ? "原图" : "变体"} · ${current.title}`;
+    el.dupActiveRoleBadge.textContent = `${isLeft ? role : rightRole} · ${current.title}`;
     el.dupActiveIdBadge.textContent = current.image_id;
 
     el.dupPairLabel.textContent = `${pair.pair_id} · ${pair.label}`;
-    el.dupVariantType.textContent = pair.variant_type;
+    el.dupVariantType.textContent = attackNames[pair.variant_type] || pair.variant_type;
+    document.getElementById("dupMatchRow").hidden = !pair.method;
+    if (pair.method) {
+      document.getElementById("dupMatch").textContent =
+        `${pair.method} · ${pair.cosine_score.toFixed(4)} / ${pair.cosine_threshold.toFixed(2)}`;
+    }
+    el.dupPairIds.previousElementSibling.textContent = role + " ↔ " + rightRole;
     el.dupPairIds.textContent = `${left.image_id}（${left.title}） ↔ ${right.image_id}（${right.title}）`;
     el.dupDistanceMeta.textContent = `${pair.hamming_distance ?? "未计算"} / ${pair.threshold ?? "未计算"}`;
   }
 
   function toggleDuplicateSide(targetSide = null) {
-    if (!visibleDuplicatePairs().length) return;
+    if (!state.duplicates.pairs.length) return;
     state.duplicates.showingSide =
       targetSide || (state.duplicates.showingSide === "left" ? "right" : "left");
     renderActiveDuplicatePair();
   }
-
-  function renderExperimentRuns({ runs }) {
-    el.expRunsTbody.innerHTML = runs.map(({ run_id, name, tier, status, file, rows }) => `
-      <tr>
-        <td>${escapeHtml(run_id ?? "—")}</td>
-        <td>${escapeHtml(name ?? "—")}</td>
-        <td>${escapeHtml(tier ?? "—")}</td>
-        <td>${escapeHtml(status ?? "—")}${file ? ` · ${escapeHtml(file)}` : ""}${Number.isInteger(rows) ? ` · ${rows} 行` : ""}</td>
-      </tr>`).join("");
-    renderExperimentCharts(runs);
-    return runs.length > 0;
-  }
-
-  // ---------------------------------------------------------------- C-6 图表
-  // 图表数据全部来自 /api/experiments 里的 results CSV 行（字符串），这里只做
-  // 类型转换与分组；没有 ECharts 时给出提示，表格仍可用。
 
   const CHART_COLORS = ["#2f6feb", "#e8590c", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599"];
 
@@ -879,6 +914,21 @@
     el.expCharts.hidden = drawn === 0;
   }
 
+  function renderExperimentRuns({ runs, source }) {
+    if (source === "results") {
+      requestAnimationFrame(() => renderExperimentCharts(runs));
+    }
+    if (source === "csv" && runs.length) return window.renderDashboard(runs);
+    el.expRunsTbody.innerHTML = runs.map(({ run_id, name, tier, status }) => `
+      <tr>
+        <td>${escapeHtml(run_id ?? "—")}</td>
+        <td>${escapeHtml(name ?? "—")}</td>
+        <td>${escapeHtml(tier ?? "—")}</td>
+        <td>${escapeHtml(status ?? "—")}</td>
+      </tr>`).join("");
+    return runs.length > 0;
+  }
+
   // 顶层视图切换
   function switchView(viewName) {
     state.activeView = viewName;
@@ -945,16 +995,18 @@
   }
 
   function init() {
+    window.addEventListener("resize", () => state.charts.forEach(chart => chart.resize()));
     const initialK = Number(params.get("k"));
     if ([1, 5, 10].includes(initialK)) state.k = initialK;
     updateKButtons();
-    const initialM = Number(params.get("m"));
-    if ([0, 1, 2].includes(initialM) && params.get("m") !== null) state.m = initialM;
-    updateMButtons();
 
-    window.addEventListener("resize", () => {
-      state.charts.forEach((chart) => chart.resize());
-    });
+    if (el.probeSlider) {
+      el.probeSlider.value = el.probeSlider.defaultValue;
+      el.probeSlider.addEventListener("input", () => {
+        el.probeValue.textContent = "m = " + el.probeSlider.value;
+        if (state.lastRequest) executeSearch(state.lastRequest);
+      });
+    }
 
     // 绑定视图切换
     document.querySelectorAll("[data-view-tab]").forEach((tab) => {
@@ -970,19 +1022,6 @@
         updateKButtons();
         if (state.lastRequest) {
           executeSearch({ ...state.lastRequest, k: nextK });
-        }
-      });
-    });
-
-    // 绑定多探针滑块（m = 0 / 1 / 2，C-6）
-    document.querySelectorAll("[data-m]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const nextM = Number(btn.dataset.m);
-        if (!Number.isInteger(nextM) || nextM === state.m) return;
-        state.m = nextM;
-        updateMButtons();
-        if (state.lastRequest) {
-          executeSearch({ ...state.lastRequest, m: nextM });
         }
       });
     });

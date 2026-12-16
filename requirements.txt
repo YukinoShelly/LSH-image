@@ -12,6 +12,8 @@ Pillow==12.3.0
 # --- 计算与数据（B-1 扩充）---
 pyspark==3.5.*
 numpy
+scipy             # E6 与 E13 精确广义 Jaccard 对照
+cloudpickle       # joblib 的序列化依赖
 pandas
 pyarrow
 pyyaml

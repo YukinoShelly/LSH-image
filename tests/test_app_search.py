@@ -157,6 +157,21 @@ class AppSearchTests(unittest.TestCase):
         ):
             self.assert_bad_request(data, "invalid_k")
 
+    def test_m_is_one_optional_ascii_digit_and_old_providers_keep_their_schema(self):
+        for value in ("", " ", "-1", "3", "00", "1.0", "１", "true", self.upload()):
+            with self.subTest(m=str(value)):
+                self.assert_bad_request({"image_id": "query-hit", "m": value}, "invalid_m")
+        for extra in ("1", self.upload()):
+            self.assert_bad_request(MultiDict([("image_id", "query-hit"), ("m", "1"), ("m", extra)]),
+                                    "invalid_m")
+        for value in ("1", "2"):
+            self.assert_bad_request({"image_id": "query-hit", "m": value}, "invalid_m")
+        response, body = self.post({"image_id": "query-hit", "m": "0"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["source"], "fixture")
+        self.assertNotIn("candidate_count", body)
+        self.assertNotIn(b'id="probeSlider"', self.app.test_client().get("/").data)
+
     def test_unknown_id_empty_damaged_and_unsupported_files_have_distinct_errors(self):
         self.assert_bad_request({"image_id": "no-such-local-image"}, "unknown_image_id")
         for raw in (b"", b"not an image", b"\x89PNG\r\n\x1a\n"):

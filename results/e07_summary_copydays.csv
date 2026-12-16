@@ -1,0 +1,10 @@
+exp,tier,attack,method,source,queries,gallery,seed,hd_max,cos_min,tp,fp,fn,precision,recall,f1,recall_p95
+e07,Copydays,control_crop,SimHash,control,471,1677,20240601,,0.775,446,29,25,0.9389474,0.9469214,0.9429175,0.9023355
+e07,Copydays,control_crop,pHash-MIH,control,471,1677,20240601,14,,130,20,341,0.8666667,0.2760085,0.4186795,0.2399151
+e07,Copydays,control_crop,union,control,471,1677,20240601,9,0.775,446,29,25,0.9389474,0.9469214,0.9429175,0.9023355
+e07,Copydays,control_jpeg,SimHash,control,471,1677,20240601,,0.8,470,22,1,0.9552846,0.9978769,0.9761163,0.9978769
+e07,Copydays,control_jpeg,pHash-MIH,control,471,1677,20240601,10,,471,0,0,1.0,1.0,1.0,1.0
+e07,Copydays,control_jpeg,union,control,471,1677,20240601,3,0.925,469,0,2,1.0,0.9957537,0.9978723,1.0
+e07,Copydays,strong,SimHash,Copydays,229,1677,20240601,,0.675,118,56,111,0.6781609,0.5152838,0.5856079,0.0960699
+e07,Copydays,strong,pHash-MIH,Copydays,229,1677,20240601,16,,25,54,204,0.3164557,0.1091703,0.1623377,0.069869
+e07,Copydays,strong,union,Copydays,229,1677,20240601,13,0.675,120,56,109,0.6818182,0.5240175,0.5925926,0.1048035

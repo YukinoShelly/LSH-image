@@ -299,7 +299,7 @@ def main(argv=None) -> int:
             loss = oracle["mAP"] - result["mAP"]
             lsh_only = loss - truncation_loss
             measured_row = measured.get((bands, rows_count, probes), {})
-            theory_row = theory.get((bands, rows_count), {})
+            theory_row = theory.get((bands, rows_count), {}) if probes == 0 else {}
             params = result["params"]
 
             # Contract 16.5: a field that could not be measured stays blank, so it

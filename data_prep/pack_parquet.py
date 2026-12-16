@@ -93,7 +93,7 @@ def _encode(path: Path, short_side: int, thumb_side: int) -> tuple[bytes, bytes]
 
 
 def _attack_of(path: Path) -> str:
-    text = str(path).lower()
+    text = str(path.with_suffix("")).lower()
     for token in ATTACK_TOKENS:
         if token in text:
             return token
@@ -171,8 +171,7 @@ def copydays_records(directory: Path | None) -> tuple[list[Record], dict]:
     Every variant shares the group of its original, so the positive set of an
     original is exactly its attacked copies. ``attack`` is inferred from the
     path (``crop`` / ``jpeg`` / ``strong``), which is how the mirrors lay them
-    out. The dataset is currently unavailable from every public source, so this
-    path is exercised only when a local copy is provided.
+    out. The official strong set uses 200001, 200002, ... for original 200000.
     """
     if directory is None or not Path(directory).is_dir():
         return [], {"available": False, "images": 0}
@@ -181,13 +180,18 @@ def copydays_records(directory: Path | None) -> tuple[list[Record], dict]:
         path for path in directory.rglob("*")
         if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
     )
-    groups: dict[str, int] = {}
+    originals = [p.stem for p in images if not _attack_of(p.relative_to(directory))]
+    groups = {name: i for i, name in enumerate(originals)}
+    if len(groups) != len(originals):
+        raise ValueError("Copydays 原图名称重复")
     records: list[Record] = []
     for path in images:
         attack = _attack_of(path.relative_to(directory))
         stem = path.stem
+        if attack and stem not in groups and stem.isdigit() and len(stem) == 6:
+            stem = stem[:4] + "00"
         if stem not in groups:
-            groups[stem] = len(groups)
+            raise ValueError(f"Copydays 变体找不到对应原图 {path.name}")
         records.append(
             Record(path, "copydays", groups[stem], is_query=(attack == ""), attack=attack)
         )
@@ -342,7 +346,9 @@ def main(argv=None) -> int:
     parser.add_argument("--holidays", type=Path, required=True)
     parser.add_argument("--caltech", type=Path, required=True)
     parser.add_argument("--copydays", type=Path, default=None,
-                        help="可选；当前公开源失效，没有该目录时自动跳过")
+                        help="包含 original 和可选 crop/jpeg/strong 子目录")
+    parser.add_argument("--mirflickr", type=Path, help="MIRFLICKR 图像目录，提供后生成 M 档")
+    parser.add_argument("--coco", type=Path, help="COCO train2017 图像目录，配合 MIRFLICKR 生成 L 档")
     parser.add_argument("--data-root", type=Path, default=Path.home() / "data")
     parser.add_argument("--results-root", type=Path, default=Path.home() / "results")
     parser.add_argument("--workers", type=int, default=8)
@@ -361,6 +367,13 @@ def main(argv=None) -> int:
     print(f"  copydays   : {copydays_stats}")
 
     pairs = assign_ids(holidays + caltech + copydays)
+    for src, directory in (("mirflickr", args.mirflickr), ("coco", args.coco)):
+        if directory:
+            photos = sorted(p for p in directory.rglob("*")
+                            if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
+            if not photos:
+                parser.error(f"{src} 目录中没有图片")
+            pairs.extend(assign_ids([Record(p, src, -1, False) for p in photos]))
     by_dataset: dict[str, list[tuple[int, Record]]] = {}
     for pair in pairs:
         by_dataset.setdefault(pair[1].src, []).append(pair)
@@ -418,6 +431,19 @@ def main(argv=None) -> int:
         if "copydays" in available:
             tier_ids[name].extend(image_id for image_id, _ in by_dataset["copydays"])
     tier_paths = write_tier_manifest(args.data_root / "tiers", tier_ids)
+    # The small label-only files let evaluation run after moving the image shards.
+    records = dict(pairs)
+    for tier, members in tier_ids.items():
+        ids = sorted(members)
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"duplicate image ID in tier {tier}")
+        labels = pa.table({
+            "id": pa.array(ids, type=pa.int64()),
+            "group": pa.array([records[i].group for i in ids], type=pa.int32()),
+            "is_query": [records[i].is_query for i in ids],
+            "src": [records[i].src for i in ids],
+        })
+        pq.write_table(labels, args.data_root / f"gt_{tier}.parquet")
 
     total_rows = sum(entry["rows"] for entry in shards)
     total_bytes = sum(entry["bytes"] for entry in shards)
@@ -431,6 +457,8 @@ def main(argv=None) -> int:
             "holidays": holiday_stats,
             "caltech256": caltech_stats,
             "copydays": copydays_stats,
+            "mirflickr": {"images": len(by_dataset.get("mirflickr", []))},
+            "coco": {"images": len(by_dataset.get("coco", []))},
         },
         "ground_truth": gt_summary,
         "tiers": {path.stem: sum(1 for _ in path.open()) for path in tier_paths},

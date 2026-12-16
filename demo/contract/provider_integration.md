@@ -6,6 +6,33 @@
 
 提供者返回 `SearchOutcome`。`results` 是按最终顺序排列的 `RankedHit` 元组，最多 `k` 项。`rank` 从 1 连续编号，图片 URL 必须可访问，未计算的 `cosine_score` 保持 `None`，序列化为 JSON `null`。真正运行检索且无匹配时，以 `status="ready"` 返回空结果。真实 LSH 提供者使用 `source="lsh"`，演示数据使用 `source="fixture"`。算法待接入时返回 `status="algorithm_pending"`、`source="none"` 和空结果。框架生成 `request_id`，提供者无需构造它。完整的字段约定见 [API 契约](api_contract.md)。
 
+## 真实图库检索
+
+在仓库根目录执行。先完成打包、特征提取、白化，并确认同一档位的 `meta.json`、白化特征、`whiten_params.npz` 和 `thumbnails_map.json` 可用。DINOv2 需本地源码和权重。用 `DINOV2_REPO` 指向源码目录，`TORCH_HOME` 指向提取特征时使用的缓存。导出时和服务启动时使用同一份模型权重。
+
+下例使用默认 S 档路径，选取两个已打包的 Holidays 图片 ID。使用其他档位时，按实际清单修改 ID 和桶表路径。
+
+```bash
+python -m pipeline.build_index --local --algo simhash --tier S --save-index --no-stats
+python -m demo.export_gallery --tier S --out data/web-s \
+  --buckets "${LSH_RESULTS_ROOT:-$HOME/results}/index_simhash_s" \
+  --example-ids 10000000 10000003
+python -m demo.app --provider lsh --index-dir data/web-s --host 127.0.0.1 --port 5055
+```
+
+- `--buckets` 导入 B-3 生成的 Parquet。导出时逐条核对分带签名并检查总数。省略时用同一组特征、超平面和分带参数在本地重建。自定义分带参数须同时传给建索引与导出命令。
+- `--example-ids` 决定页面展示的查询图及顺序，省略时可直接上传。导出目录必须是新路径。将 `index.npz` 和 `index.sqlite3` 配套部署，服务只读这两个文件，查询时无需启动 Spark。
+- 打开[检索页](http://127.0.0.1:5055/)，分别点样例和上传该样例 URL 对应的 JPEG。相同的返回张数应得到相同的 ID、名次和余弦分数。上传其他有效文件也会进行模型推理。仅对与打包图片或缩略图字节完全一致的文件排除自身，重新编码的副本可能出现在结果中。
+- 如需复验，运行 `python -m unittest discover -s tests -p 'test_gallery_provider.py' -v`。安装 PySpark 后会实际运行 B-3 与 B-4，对照导入桶表和本地重建两种方式的 Top-k。
+
+## 多探针与评测
+
+LSH 模式下，网页会把滑块位置作为 `m` 发送给 `POST /api/search`。HTTP 使用 --probes 指定的缺省值，默认为 0，复现之前的固定两探针结果需显式提交 `m=2`。直接从 Python 调用 `LSHSearchProvider.search(query, k)` 仍沿用索引包的设置。一次检索的参数不修改共享索引。
+
+每次查询都会返回去重并排除自身后的 `candidate_count`。在启动命令中加入 `--measure-recall` 后，服务还会独立计算精确余弦前 100 名，与全部候选取交集得到 `recall_at_100`。正常检索默认不做全库对照。见[手测与浏览器复验](../../docs/browser-demo.md#多探针检索手测)。
+
+## 默认与反序提供者复验
+
 测试提供者将同一次样例查询得到的结果反序并重新编号，用来检查客户端是否采用服务器顺序。在仓库根目录、安装了 `requirements.txt` 的虚拟环境中打开两个终端，分别启动默认服务和测试服务。
 
 ```bash

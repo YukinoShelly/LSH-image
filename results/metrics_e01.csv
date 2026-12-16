@@ -1,5 +1,11 @@
 exp,tier,algo,feature,b,r,m,k_sig,seed,n_parts,workers,brute_map,lsh_map,map_loss,recall_at_100,cand_rate,pred_recall,pred_cand_rate,stage_time_s,shuffle_read_bytes,shuffle_write_bytes,notes
-e01,S,feature,dinov2,,,,,,,,0.8695,,,0.9876,,,,4.0,,,"384-d, raw_dinov2_s.parquet"
+e01,S,feature,dinov2,,,,,,,,0.8699,,,0.9876,,,,2.7,,,"384-d, raw_dinov2_s.parquet"
+e01,S,ablation,dinov2+whitening,,,,,,,,0.8721,,,0.9851,,,,2.5,,,PCA whitening learned on interference only (B-2)
+e01,S,ablation,dinov2+4-orientation,,,,,,,,0.8489,,,0.9849,,,,267.2,,,max similarity over 0/90/180/270 degrees
+e01,S,ablation,dinov2+alphaQE,,,,,,,,0.8577,,,0.9834,,,,3.8,,,"n=3, alpha=3, positive cosine"
 e01,S,feature,clip,,,,,,,,0.8388,,,0.9735,,,,4.2,,,"512-d, raw_clip_s.parquet"
 e01,S,feature,resnet50,,,,,,,,0.8043,,,0.9727,,,,4.4,,,"2048-d, raw_resnet50_s.parquet"
-e01,S,ablation,dinov2+whitening,,,,,,,,0.8720,,,0.9851,,,,4.1,,,PCA whitening learned on interference only (B-2)
+e01,M,feature,dinov2,,,,,,,,0.8520,,,0.9744,,,,3.1,,,"384-d, raw_dinov2_m.parquet"
+e01,M,ablation,dinov2+whitening,,,,,,,,0.8502,,,0.9713,,,,3.0,,,PCA whitening learned on interference only (B-2)
+e01,M,ablation,dinov2+4-orientation,,,,,,,,0.8363,,,0.9746,,,,172.5,,,max similarity over 0/90/180/270 degrees
+e01,M,ablation,dinov2+alphaQE,,,,,,,,0.8382,,,0.9687,,,,5.5,,,"n=3, alpha=3, positive cosine"

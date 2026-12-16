@@ -189,6 +189,31 @@ class PackingEdgeCaseTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 packing.holidays_records(directory)
 
+    def test_extra_tiers_are_strict_supersets_and_only_add_distractors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            build_holidays(base / "holidays")
+            build_caltech(base / "caltech")
+            write_image(base / "mir" / "im1.jpg")
+            write_image(base / "coco" / "000000000001.jpg")
+            packing.main(["--holidays", str(base / "holidays"), "--caltech", str(base / "caltech"),
+                          "--mirflickr", str(base / "mir"), "--coco", str(base / "coco"),
+                          "--data-root", str(base), "--results-root", str(base / "results"),
+                          "--workers", "1"])
+            s, m, large = [set(map(int, (base / f"tiers/{tier}.txt").read_text().splitlines()))
+                           for tier in ("S", "M", "L")]
+            self.assertTrue(s < m < large)
+            for tier, members in zip(("S", "M", "L"), (s, m, large)):
+                labels = pq.read_table(base / f"gt_{tier}.parquet")
+                self.assertEqual(labels["id"].to_pylist(), sorted(members))
+                self.assertNotIn("bytes", labels.column_names)
+                self.assertEqual(sum(labels["is_query"].to_pylist()), 2)
+            self.assertEqual(m - s, {40000000})
+            self.assertEqual(large - m, {50000000})
+            for src in ("mirflickr", "coco"):
+                entry = pq.read_table(base / "parquet" / src).to_pylist()[0]
+                self.assertEqual((entry["group"], entry["is_query"], entry["attack"]), (-1, False, ""))
+
     def test_attack_token_is_read_from_the_path(self):
         self.assertEqual(packing._attack_of(Path("data/crop/photo1.jpg")), "crop")
         self.assertEqual(packing._attack_of(Path("data/jpeg_quality/photo1.jpg")), "jpeg")

@@ -26,6 +26,7 @@ from features.extract import (
     ModelSpec,
     build_model,
     extract_rows,
+    extract_local_pool,
     extract_single_process,
     save_meta,
     save_raw_parquet,
@@ -101,6 +102,13 @@ class ExtractionPipelineTests(unittest.TestCase):
         np.testing.assert_allclose(matrix_a, matrix_b, atol=1e-5)
         self.assertEqual(matrix_a.shape, (self.count, self.spec.dim))
         np.testing.assert_allclose(np.linalg.norm(matrix_a, axis=1), 1.0, atol=1e-5)
+
+    def test_spawned_workers_match_single_process_and_obey_limit(self):
+        args = dict(batch_size=2, limit=3)
+        ids, vectors = extract_single_process([self.shards], self.spec, [32], threads=1, **args)
+        actual_ids, actual = extract_local_pool([self.shards], "test", [32], workers=2, **args)
+        np.testing.assert_array_equal(actual_ids, ids)
+        np.testing.assert_allclose(actual, vectors, atol=1e-5)
 
     def test_batching_does_not_change_the_result(self):
         rows = list(zip(

@@ -99,7 +99,12 @@ class SearchOutcome:
     #: nothing up, so its response body keeps its four keys.
     candidate_count: int | None = None
 
+    recall_at_100: float | None = None
+
     def __post_init__(self) -> None:
+        if self.recall_at_100 is not None and (isinstance(self.recall_at_100, bool)
+                or not isinstance(self.recall_at_100, (int, float)) or not 0 <= self.recall_at_100 <= 1):
+            raise ValueError("recall_at_100 must be in [0, 1]")
         if self.candidate_count is not None:
             value = self.candidate_count
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -112,6 +117,8 @@ class SearchOutcome:
                    "results": [hit.to_dict() for hit in self.results]}
         if self.candidate_count is not None:
             payload["candidate_count"] = self.candidate_count
+        if self.recall_at_100 is not None:
+            payload["recall_at_100"] = self.recall_at_100
         return payload
 
 
@@ -130,6 +137,14 @@ class SearchProvider(Protocol):
         neither behave exactly as before.
         """
         ...
+
+
+@runtime_checkable
+class MultiProbeSearchProvider(SearchProvider, Protocol):
+    """Gallery index with request-scoped multi-probe support."""
+    max_probes: int
+
+    def search(self, query: QueryImage, k: int = 10, *, m: int = 0) -> SearchOutcome: ...
 
 
 Vector = Sequence[float]

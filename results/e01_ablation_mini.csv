@@ -1,0 +1,6 @@
+exp,tier,algo,feature,b,r,m,k_sig,seed,n_parts,workers,brute_map,lsh_map,map_loss,recall_at_100,cand_rate,pred_recall,pred_cand_rate,stage_time_s,shuffle_read_bytes,shuffle_write_bytes,notes
+e01,MINI,feature,dinov2,,,,,,,,0.9876,,,1.0000,,,,0.0,,,"384-d, raw_dinov2_mini.parquet"
+e01,MINI,ablation,dinov2+whitening,,,,,,,,0.9747,,,1.0000,,,,0.0,,,PCA whitening learned on interference only (B-2)
+e01,MINI,ablation,dinov2+multi-scale,,,,,,,,0.9872,,,1.0000,,,,0.0,,,raw_dinov2_mini.parquet
+e01,MINI,ablation,dinov2+4-orientation,,,,,,,,0.9798,,,1.0000,,,,8.5,,,max similarity over 0/90/180/270 degrees
+e01,MINI,ablation,dinov2+alphaQE,,,,,,,,0.9869,,,1.0000,,,,0.0,,,"n=3, alpha=3, positive cosine"

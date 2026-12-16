@@ -1,0 +1,152 @@
+{
+  "http": [
+    {
+      "case": "example-0",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "upload-0",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "example-1",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "upload-1",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "example-2",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "upload-2",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "invalid-m--1",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "invalid-m-3",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "invalid-m-00",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "invalid-m-1.0",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "invalid-m-１",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "invalid-m-long",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "extra-probe",
+      "http": 400,
+      "result": "invalid_m"
+    },
+    {
+      "case": "zero-k",
+      "http": 400,
+      "result": "invalid_k"
+    },
+    {
+      "case": "invalid-id",
+      "http": 400,
+      "result": "unknown_image_id"
+    },
+    {
+      "case": "two-sources",
+      "http": 400,
+      "result": "ambiguous_input"
+    },
+    {
+      "case": "no-source",
+      "http": 400,
+      "result": "missing_input"
+    },
+    {
+      "case": "broken-jpeg",
+      "http": 400,
+      "result": "invalid_image"
+    },
+    {
+      "case": "empty-image",
+      "http": 400,
+      "result": "invalid_image"
+    },
+    {
+      "case": "oversize",
+      "http": 400,
+      "result": "image_too_large"
+    },
+    {
+      "case": "recovery",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "prefix",
+      "http": 200,
+      "result": "ready"
+    }
+  ],
+  "experiments": {
+    "e01": 15,
+    "e02": 112,
+    "e03": 14,
+    "e04": 6,
+    "e05": 16,
+    "e06": 16,
+    "e08": 21,
+    "e09": 10,
+    "e10": 14,
+    "e11": 7,
+    "e12": 2,
+    "e13": 2,
+    "e07": 582
+  },
+  "gallery": 1677,
+  "copydays": {
+    "control_crop": {
+      "tp": 425,
+      "fp": 19,
+      "tn": 789377,
+      "fn": 46
+    },
+    "control_jpeg": {
+      "tp": 471,
+      "fp": 22,
+      "tn": 789374,
+      "fn": 0
+    },
+    "strong": {
+      "tp": 58,
+      "fp": 10,
+      "tn": 383794,
+      "fn": 171
+    }
+  },
+  "pairs": 1005,
+  "clusters": 153
+}
