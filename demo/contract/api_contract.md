@@ -11,7 +11,7 @@
 | 接口 | 请求 | HTTP 200 JSON |
 |---|---|---|
 | `GET /api/examples` | 无参数 | `{source: "fixture" 或 "lsh", examples: [{image_id, title, thumbnail_url}]}` |
-| `POST /api/search` | `multipart/form-data`，`image` 文件或 `image_id` 字符串二选一，可选 `k`、`m` | `{request_id, status, source, results: [{rank, image_id, thumbnail_url, cosine_score}]}`，LSH 可另含 `candidate_count`、`recall_at_100` |
+| `POST /api/search` | `multipart/form-data`，`image` 文件或 `image_id` 字符串二选一，可选 `k`、`m`、`mode` | `{request_id, status, source, results: [{rank, image_id, thumbnail_url, cosine_score}]}`，LSH 可另含 `candidate_count`、`recall_at_100` |
 | `GET /api/duplicates` | 无参数 | `{source: "fixture"、"lsh"、"e11" 或 "none", pairs: [{pair_id, label, left, right, variant_type, hamming_distance, threshold}]}` |
 | `GET /api/experiments` | 无参数 | `{source: "none"、"csv" 或 "results", runs: []}` |
 | `GET /media/<filename>` | 媒体清单中的图片或索引登记的 `examples/<id>.jpg`、`index/<id>.jpg` | 对应图片，未登记的资源返回 404 |
@@ -24,6 +24,8 @@
 - `image_id` 必须来自 `/api/examples`。未登记的查询 ID 返回 HTTP 400 `unknown_image_id`，不能当作零匹配。
 - `image` 与 `image_id` 必须恰有一个字段。两个字段同时存在（含空值）返回 `ambiguous_input`，均未提交返回 `missing_input`；仅提交空文件返回 `invalid_image`，仅提交空 `image_id` 返回 `missing_input`。同名字段重复时返回错误。重复的 `image` / `image_id` 返回 `ambiguous_input`，重复的 `k` 返回 `invalid_k`，不能依赖取第一个值隐式择一。
 - `k` 缺省为 10。HTTP 表单中接受由 ASCII 数字组成、转换后大于 0 的十进制整数；`1`、`5`、`10` 都有效。空串、0、负数、小数和非数字无效，不把显式空串当成默认值。提供者层接受 Python 正整数，并拒绝布尔值。返回条数最多为 `k`，不足时直接返回实际条数，不补齐。
+- `mode` 省略或为 `bands` 时沿用分带查询。`demo.export_gallery` 的图库还可传 `mode=angular`，此时不传 `m`。重复、空值、文件、未知模式、与 `m` 混用或提供者不支持时返回 HTTP 400 `invalid_mode`。
+- `angular` 沿用索引的投影矩阵。逐条比较全部压缩签名，汉明距离不超过位数的 45% 即进入余弦精排。返回额外的 `signature_scan` 对象，含整数 `count`（扫描条数，含自身）、`bits`（有效位数）、`radius`（含边界）。`candidate_count` 仅统计通过半径且排除自身的图片。没有固定数量截断。此比例不代表读取签名的比例。
 - `m` 表示每个分带额外探测的桶数，省略时使用服务的 `--probes`，默认为 0。只接受单个文本字段 `0`、`1` 或 `2`，不能大于每带位数。空值、重复、文件及非法值返回 HTTP 400 `invalid_m`。固定样例和旧提供者仅接受省略或 0，其他值返回 HTTP 400 `invalid_m`。
 - `candidate_count` 为跨桶去重、排除查询自身后且截取前 k 张前的候选图片数，零匹配时为 0。候选率等于候选数除以图库总数。调整 k 不改变这两项指标。
 - 启动 LSH 服务时可用 `--measure-recall` 开启演示对照。`recall_at_100` 为候选集覆盖全库精确余弦前 100 名的比例，取值 0 到 1。排除自身后不足 100 张或未启用对照时省略。精确结果只用于评测，不参与候选召回或排序。客户端不应把缺失的指标显示为 0。
@@ -44,7 +46,7 @@
 }
 ```
 
-稳定错误码包括 `missing_input`、`ambiguous_input`、`invalid_k`、`invalid_m`、`unknown_image_id`、`invalid_image`、`unsupported_image_format`、`image_too_large`、`image_too_many_pixels`。服务内部故障须返回非 2xx 与可读错误，不能伪装成 `ready/results=[]`。客户端网络错误同样不等于零匹配。上传请求体超限时也返回 HTTP 400。
+稳定错误码包括 `missing_input`、`ambiguous_input`、`invalid_k`、`invalid_m`、`invalid_mode`、`unknown_image_id`、`invalid_image`、`unsupported_image_format`、`image_too_large`、`image_too_many_pixels`。服务内部故障须返回非 2xx 与可读错误，不能伪装成 `ready/results=[]`。客户端网络错误同样不等于零匹配。上传请求体超限时也返回 HTTP 400。
 
 ## 可复验样例
 
@@ -61,9 +63,11 @@
 
 LSH 模式的 E7 图对可增加字符串 `cluster_id`、`method`，数值 `cosine_score`、`cosine_threshold` 和布尔值 `verified`（与真值一致）。`threshold` 仅表示 pHash 汉明距离上限。两种算法按各自候选集和阈值取并集，用通过的边计算连通分量。媒体仅开放图对登记的 `duplicates/<id>.jpg`。以 `control_` 开头的攻击类型为本地生成。未配置结果时返回空数组。
 
+若有几何校验产物，`GET /api/duplicates` 额外返回 `geometry_pairs`。原有 `pairs` 继续展示并集基线。每个变体最多保留一张原图，`support` 和 `runner` 分别表示第一名和次名的几何一致图块数。第一名至少达到 `min_support`，且不少于次名的 `margin` 倍。汉明距离仅作参考，`threshold=null`。该组只开放登记的 `duplicates/geometry/<id>.jpg`。
+
 按桶导出的索引沿用 PR #1 的读取协议。E11 以 `source=e11` 返回 `clusters` 和 `pairs`，包含相似度阈值、分组标签与成员缩略图。未找到配套结果时返回 `source=none`。原始实验表以 `source=results` 返回每个文件的表头与行数据，服务端未开启结果目录时仍可使用固定样例。
 
-带图库样例的索引使用 `source=csv` 提供 E1–E13。实验记录的 `exp`、`tier`、`file` 为字符串，其余列取自指定 CSV，数值为有限数。E2 在 m=0 时按 (b,r) 连接理论值。客户端可忽略未知字段。默认 fixture 模式及错误响应保持不变。
+带图库样例的索引使用 `source=csv` 提供 E1–E13。实验记录的 `exp`、`tier`、`file` 为字符串，其余列取自指定 CSV，数值为有限数。长整数投影种子以字符串传输，避免浏览器舍入。E2 在 m=0 时按 (b,r) 连接理论值。客户端可忽略未知字段。默认 fixture 模式及错误响应保持不变。
 
 完整响应见 [examples.json](../fixtures/examples.json)、[search_ready.json](../fixtures/search_ready.json)、[search_empty.json](../fixtures/search_empty.json)、[search_algorithm_pending.json](../fixtures/search_algorithm_pending.json)、[search_error.json](../fixtures/search_error.json)、[duplicates.json](../fixtures/duplicates.json)、[experiments.json](../fixtures/experiments.json)。其余 `search_error_*.json` 覆盖各验证错误。JSON 无包装层，内容即 HTTP 响应体。
 

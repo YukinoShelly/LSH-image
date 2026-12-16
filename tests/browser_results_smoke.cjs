@@ -51,6 +51,20 @@ async function check(browser, width) {
   await page.check('#dupErrors');
   assert.match(await page.textContent('#dupPairLabel'), /误匹配/);
   await page.uncheck('#dupErrors');
+  if (await page.isVisible('#dupMethod')) {
+    await page.selectOption('#dupMethod', 'geometry');
+    await page.waitForFunction(() => document.getElementById('dupActiveImg').naturalWidth > 0 &&
+      document.getElementById('dupActiveImg').src.includes('/geometry/'));
+    assert.match(await page.textContent('#dupMatch'), /至少/);
+    await page.check('#dupErrors');
+    assert.match(await page.textContent('#dupPairLabel'), /误匹配/);
+    await page.selectOption('#dupAttack', 'control_crop');
+    assert.match(await page.textContent('#dupPairsList'), /没有符合/);
+    await page.uncheck('#dupErrors');
+    await verify('geometry');
+    await page.selectOption('#dupMethod', 'union');
+    assert(!await page.isChecked('#dupErrors'));
+  }
   await page.selectOption('#dupAttack', 'strong');
   assert.match(await page.textContent('#dupVariantType'), /强变换/);
   await page.click('[data-view-tab="experiments"]');

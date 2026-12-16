@@ -5,7 +5,7 @@
   const container = element("expChart"), filter = element("expFilter");
   const panels = {
     e02: ["E2 理论与实测", "SimHash 的预测与实测结果", "正例召回衡量 Holidays 标注正例进入候选集的比例。仅 S 档 Spark 单探针实验附有同批理论值。", r => r.group],
-    e03: ["E3 多探针", "增加探针能找回多少近邻？", "召回率@100 以全库精确余弦的前 100 名为参照。候选率越高，重排需要计算的图片越多。", r => r.bits ? "二次筛选 · S / M" : r.tier + " · " + r.b + " × " + r.r],
+    e03: ["E3 端到端检索", "检索质量与精排开销", "召回率@100 以全库精确余弦的前 100 名为参照。候选率越高，重排需要计算的图片越多。", r => r.radius != null ? "签名筛选 · " + r.tier : r.bits ? "二次筛选 · S / M" : r.tier + " · " + r.b + " × " + r.r],
     e04: ["E4 数据规模", "图库规模与建索引耗时", "曲线来自合成向量，独立标记为真实图库。每个点取三次运行的中位数，单位为秒。", null],
     e05: ["E5 并行度", "分区数与建索引耗时", "对比不同工作节点数下的运行时间。每个点取三次运行的中位数，单位为秒。", r => r.algo],
     e01: ["E1 特征消融", "特征选择与消融", "每组使用同一图库进行精确余弦检索，按 Holidays 查询计算平均精度均值。不同档位请分开比较。", r => r.tier],
@@ -16,7 +16,7 @@
     e11: ["E11 聚类", "筛选阈值与簇纯度", "只统计至少含两张图片的连通分量。MIH 阈值由汉明距离换算。", r => r.algo],
     e12: ["E12 建桶", "同一份倒排索引的两种构建方式", "两套引擎读取相同的分带键与图片编号。表中给出输入记录、输出桶数和耗时。", null],
     e13: ["E13 MLlib", "Spark MLlib 近邻基准", "MINI 档共 33 个查询。随机投影对照单位向量的欧氏距离，MinHash 对照多重集的 Jaccard 距离。", null],
-    e07: ["E7 近重复", "不同阈值下的精确率与召回率", "每张变体对应一张原图。曲线按验证阈值逐步放宽绘制，未召回的真匹配计入漏检。", r => r.attack]
+    e07: ["E7 近重复", "不同阈值下的精确率与召回率", "每张变体对应一张原图。曲线按验证阈值逐步放宽绘制，未召回的真匹配计入漏检。", r => r.split ? ({all:"几何校验 · 全部", dev:"几何校验 · 开发集", holdout:"几何校验 · 留出集"})[r.split] : r.attack]
   };
   const attacks = { strong: "强变换 · Copydays", control_crop: "裁剪 · 本地对照",
     control_jpeg: "JPEG · 本地对照", crop: "裁剪 · Copydays", jpeg: "JPEG · Copydays" };
@@ -54,6 +54,17 @@
       }
       table(["b × r","预测正例召回","实测正例召回","预测候选率","实测候选率"],
         rows.map(r => [config(r), ...[r.R_hat,r.recall,r.C_hat,r.cand_rate].map(percent)]));
+    } else if (key === "e03" && rows[0].radius != null) {
+      const first = rows[0];
+      description.textContent = "每次扫描 " + first.signatures_scanned.toLocaleString("zh-CN") +
+        " 条 " + first.bits + " 位签名，仅精排汉明距离 ≤ " + first.radius +
+        " 的图片。下表按五个种子列出 500 次查询的结果，耗时不含特征提取和暴力对照。";
+      x = rows.map((_, i) => "种子 " + (i + 1));
+      line("召回率@100", rows.map(r => point(r.recall_at_100)), "bar");
+      line("精排比例", rows.map(r => point(r.cand_rate)), "bar");
+      table(["投影种子","精排比例","单次最高","召回率@100","mAP@100","mAP 损失","搜索中位数"],
+        rows.map(r => [r.seed, percent(r.cand_rate), percent(r.max_rate), percent(r.recall_at_100),
+          r.map_at_100.toFixed(5), r.map_loss.toFixed(6), r.median_search_ms.toFixed(2) + " ms"]));
     } else if (key === "e03" && rows[0].bits) {
       description.textContent = "128 个分带，每带 8 位，m=1。用 4096 位签名在已命中的候选中筛选，最多对全库的 5% 做余弦重排。原始候选率仍按所有命中计。";
       x = rows.map(r => r.tier + " 档");
@@ -141,7 +152,19 @@
       x = rows.map(r => r.feature.replace("dinov2+", "+"));
       line("暴力检索 mAP", rows.map(r => point(r.brute_map)), "bar");
       table(["档位","特征","mAP"], rows.map(r => [r.tier,r.feature,r.brute_map.toFixed(4)]));
+    } else if (key === "e07" && rows[0].split) {
+      description.textContent = "每组分别测试原图在库和移除原图两种情况。图中为原图在库时的召回率。最后一列记录移除原图后仍给出匹配的查询次数。按原图编号分组留出，裁剪和 JPEG 为本地对照。";
+      const kinds = distinct(rows.map(r => r.attack));
+      x = kinds.map(id => attacks[id] || id);
+      for (const method of ["union","geometry"]) {
+        line(method === "union" ? "双路并集" : "局部几何校验", kinds.map(kind =>
+          point(rows.find(r => r.attack === kind && r.method === method)?.recall)), "bar");
+      }
+      table(["变换","方法","查询数","精确率","召回率","误报","漏检","原图移除后误认"],
+        rows.map(r => [attacks[r.attack] || r.attack, r.method === "union" ? "双路并集" : "局部几何校验",
+          r.queries, percent(r.precision), percent(r.recall), r.fp, r.fn, r.absent_false_accepts]));
     } else {
+      description.textContent = panels.e07[2];
       for (const method of distinct(rows.map(r => r.method))) {
         line(names[method] || method, rows.filter(r => r.method === method).map(r => [point(r.recall), point(r.precision)]));
       }
@@ -156,7 +179,7 @@
       chart = echarts.init(container, null, {renderer:"svg"});
       new ResizeObserver(() => { if (container.clientWidth) chart.resize(); }).observe(container);
     }
-    const pr = key === "e07";
+    const pr = key === "e07" && !rows[0].split;
     const axisStyle = { axisLabel: { color:"#575652" }, splitLine: {lineStyle: {color:"#eeede8"}} };
     chart.setOption({
       animation: false, textStyle: {fontFamily:"inherit"}, color:["#2454bb","#df722d","#168572","#9450ac"],

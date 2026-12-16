@@ -21,10 +21,11 @@ from pipeline.build_index import build_index
 from pipeline.query_batch import query_batch
 
 
-def upload(server, blob, probes):
+def upload(server, blob, probes, *, mode="bands"):
     boundary = uuid4().hex
     body = bytearray()
-    for field, value in (("k", 10), ("m", probes)):
+    option = ("mode", "angular") if mode == "angular" else ("m", probes)
+    for field, value in (("k", 10), option):
         body.extend((f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"'
                      f'\r\n\r\n{value}\r\n').encode())
     body.extend((f'--{boundary}\r\nContent-Disposition: form-data; name="image"; '

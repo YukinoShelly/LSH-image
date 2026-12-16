@@ -1,7 +1,7 @@
 """Decoded query and provider contracts shared by fixtures and a future LSH backend."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import hashlib
 from io import BytesIO
 from typing import Literal, Protocol, Sequence, runtime_checkable
@@ -90,6 +90,18 @@ class RankedHit:
 
 
 @dataclass(frozen=True)
+class SignatureScan:
+    count: int
+    bits: int
+    radius: int
+
+    def __post_init__(self):
+        if (any(type(v) is not int for v in (self.count, self.bits, self.radius))
+                or self.count < 0 or self.bits < 1 or not 0 <= self.radius <= self.bits):
+            raise ValueError("invalid signature scan")
+
+
+@dataclass(frozen=True)
 class SearchOutcome:
     status: Literal["ready", "algorithm_pending"]
     source: Literal["fixture", "lsh", "none"]
@@ -100,8 +112,12 @@ class SearchOutcome:
     candidate_count: int | None = None
 
     recall_at_100: float | None = None
+    signature_scan: SignatureScan | None = None
 
     def __post_init__(self) -> None:
+        if self.signature_scan is not None and (self.candidate_count is None
+                or self.candidate_count > self.signature_scan.count):
+            raise ValueError("inconsistent signature scan")
         if self.recall_at_100 is not None and (isinstance(self.recall_at_100, bool)
                 or not isinstance(self.recall_at_100, (int, float)) or not 0 <= self.recall_at_100 <= 1):
             raise ValueError("recall_at_100 must be in [0, 1]")
@@ -119,6 +135,8 @@ class SearchOutcome:
             payload["candidate_count"] = self.candidate_count
         if self.recall_at_100 is not None:
             payload["recall_at_100"] = self.recall_at_100
+        if self.signature_scan is not None:
+            payload["signature_scan"] = asdict(self.signature_scan)
         return payload
 
 

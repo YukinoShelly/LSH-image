@@ -31,6 +31,46 @@
       "result": "ready"
     },
     {
+      "case": "angular-example",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "angular-upload",
+      "http": 200,
+      "result": "ready"
+    },
+    {
+      "case": "mode-unknown",
+      "http": 400,
+      "result": "invalid_mode"
+    },
+    {
+      "case": "mode-empty",
+      "http": 400,
+      "result": "invalid_mode"
+    },
+    {
+      "case": "mode-repeat",
+      "http": 400,
+      "result": "invalid_mode"
+    },
+    {
+      "case": "mode-probe-conflict",
+      "http": 400,
+      "result": "invalid_mode"
+    },
+    {
+      "case": "mode-file",
+      "http": 400,
+      "result": "invalid_mode"
+    },
+    {
+      "case": "angular-recovery",
+      "http": 200,
+      "result": "ready"
+    },
+    {
       "case": "invalid-m--1",
       "http": 400,
       "result": "invalid_m"
@@ -114,7 +154,7 @@
   "experiments": {
     "e01": 15,
     "e02": 112,
-    "e03": 14,
+    "e03": 24,
     "e04": 6,
     "e05": 16,
     "e06": 16,
@@ -124,7 +164,7 @@
     "e11": 7,
     "e12": 2,
     "e13": 2,
-    "e07": 582
+    "e07": 600
   },
   "gallery": 1677,
   "copydays": {
@@ -147,6 +187,27 @@
       "fn": 171
     }
   },
+  "geometry": {
+    "control_crop": {
+      "tp": 470,
+      "fp": 0,
+      "tn": 789396,
+      "fn": 1
+    },
+    "control_jpeg": {
+      "tp": 471,
+      "fp": 0,
+      "tn": 789396,
+      "fn": 0
+    },
+    "strong": {
+      "tp": 126,
+      "fp": 1,
+      "tn": 383803,
+      "fn": 103
+    }
+  },
+  "geometry_pairs": 1068,
   "pairs": 1005,
   "clusters": 153
 }

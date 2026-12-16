@@ -131,7 +131,16 @@
             </div>
             {% if max_probes is not none %}
             <div class="probe-panel" data-library-size="{{ (library.positions | length) if library else indexed_count }}">
-              <div class="probe-setting">
+              {% if angular %}
+              <div class="mode-row">
+                <div class="search-modes" role="group" aria-label="检索方式">
+                  <button type="button" data-mode="bands" aria-pressed="true">多探针</button>
+                  <button type="button" data-mode="angular" aria-pressed="false">签名筛选</button>
+                </div>
+                <span id="modeCaption">合并相邻桶后精排</span>
+              </div>
+              {% endif %}
+              <div class="probe-setting" id="probeSetting">
                 <label for="probeSlider">多探针 <strong id="probeValue">m = {{ default_probes }}</strong></label>
                 <div class="probe-track">
                   <input id="probeSlider" type="range" min="0" max="{{ max_probes }}" step="1"
@@ -141,13 +150,21 @@
                   </div>
                 </div>
               </div>
+              {% if angular %}
+              <div id="scanSetting" hidden>
+                <strong id="signatureCount">—</strong> 条签名 · {{ angular.bits }} 位
+              </div>
+              {% endif %}
               <dl class="probe-metrics" aria-live="polite" aria-atomic="true">
-                <div><dt>候选图片</dt><dd id="candidateCount">—</dd></div>
-                <div><dt>候选率</dt><dd id="candidateRate">—</dd></div>
+                <div><dt id="countLabel">候选图片</dt><dd id="candidateCount">—</dd></div>
+                <div><dt id="rateLabel">候选率</dt><dd id="candidateRate">—</dd></div>
                 <div id="recallMetric" hidden><dt>召回率@100</dt><dd id="recallValue">—</dd></div>
               </dl>
               <details class="probe-guide">
                 <summary>指标说明</summary>
+                {% if angular %}
+                <p id="scanHelp" hidden>逐条比较全库的压缩签名。汉明距离 ≤ {{ angular.radius }} 的图片进入余弦精排，查询图本身除外。精排比例是精排张数占图库的比例。召回率@100 来自独立的全库余弦对照。</p>
+                {% endif %}
                 <p id="probeHelp">每个分带多查 m 个相邻桶。候选图片已去重并排除查询图本身，候选率是它们占整个图库的比例。召回率@100 表示候选集覆盖了全库精确余弦排序前 100 名中的多少张。切换返回张数只影响展示数量。</p>
               </details>
             </div>
@@ -287,6 +304,12 @@
             <div id="dupClusterList" class="dup-cluster-list" role="group" aria-label="选择去重簇"></div>
           </div>
           <div id="dupFilters" class="dup-filters" hidden>
+            <label id="dupMethodLabel" hidden>匹配方式
+              <select id="dupMethod">
+                <option value="union">双路并集</option>
+                <option value="geometry">局部几何校验</option>
+              </select>
+            </label>
             <label>变换类型<select id="dupAttack"></select></label>
             <label>去重簇<select id="dupCluster"></select></label>
             <label><input type="checkbox" id="dupErrors"> 只看误匹配</label>

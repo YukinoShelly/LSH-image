@@ -73,7 +73,7 @@
           typeof example.thumbnail_url === "string" && example.thumbnail_url));
     },
 
-    search({ imageId, file, k, m }) {
+    search({ imageId, file, k, m, mode }) {
       const body = new FormData();
       if (file) {
         body.append("image", file);
@@ -81,11 +81,17 @@
         body.append("image_id", imageId);
       }
       body.append("k", String(k));
-      if (Number.isInteger(m)) body.append("m", String(m));
+      if (mode === "angular") body.append("mode", mode);
+      else if (Number.isInteger(m)) body.append("m", String(m));
       return requestJson("/api/search", { method: "POST", body }, (payload) =>
         typeof payload.request_id === "string" && payload.request_id &&
         ["ready", "algorithm_pending"].includes(payload.status) &&
         typeof payload.source === "string" && payload.source && Array.isArray(payload.results) &&
+        (mode !== "angular" || (Number.isSafeInteger(payload.signature_scan?.count) &&
+          payload.signature_scan.count >= payload.candidate_count &&
+          Number.isSafeInteger(payload.signature_scan.bits) && payload.signature_scan.bits > 0 &&
+          Number.isSafeInteger(payload.signature_scan.radius) && payload.signature_scan.radius >= 0 &&
+          payload.signature_scan.radius <= payload.signature_scan.bits)) &&
         (payload.candidate_count === undefined ||
           (Number.isSafeInteger(payload.candidate_count) && payload.candidate_count >= payload.results.length)) &&
         (payload.recall_at_100 === undefined ||
@@ -95,7 +101,11 @@
     getDuplicates() {
       return requestJson("/api/duplicates", { cache: "no-store" }, (payload) =>
         isNonemptyString(payload.source) && Array.isArray(payload.pairs) &&
-        payload.pairs.every(isDuplicatePair));
+        payload.pairs.every(isDuplicatePair) &&
+        (payload.geometry_pairs === undefined ||
+          (Array.isArray(payload.geometry_pairs) && payload.geometry_pairs.every(pair =>
+            isDuplicatePair(pair) && Number.isFinite(pair.cosine_score) &&
+            Number.isInteger(pair.support) && Number.isInteger(pair.runner)))));
     },
 
     getExperiments() {

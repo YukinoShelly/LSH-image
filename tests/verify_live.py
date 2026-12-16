@@ -86,6 +86,21 @@ def verify(url, root):
         if by_id["results"] != by_file["results"] or by_file["candidate_count"] < prev:
             raise AssertionError("upload, example, or probe monotonicity mismatch")
         prev = by_file["candidate_count"]
+    angular = [("mode", "angular")]
+    scanned = submit("angular-example", form + angular)
+    uploaded = submit("angular-upload", angular, [photo])
+    if (scanned["results"] != uploaded["results"] or not scanned["results"]
+            or scanned["results"][0]["image_id"] not in pos
+            or any(hit["image_id"] == qid for hit in scanned["results"])
+            or scanned["signature_scan"] != uploaded["signature_scan"]
+            or not 0 < scanned["candidate_count"] <= scanned["signature_scan"]["count"]):
+        raise AssertionError("signature search did not produce a valid example/upload match")
+    for name, bad in (("unknown", [("mode","other")]), ("empty", [("mode","")]),
+                      ("repeat", angular*2), ("probe-conflict", angular+[("m","0")])):
+        submit("mode-"+name, form + bad, error="invalid_mode")
+    submit("mode-file", form, [("mode","bad.txt","text/plain",b"angular")], error="invalid_mode")
+    if submit("angular-recovery", form+angular+[("k","1")])["results"] != scanned["results"][:1]:
+        raise AssertionError("signature search failed to recover")
     for value in ("-1","3","00","1.0","１","9"*5000):
         submit("invalid-m-" + (value if len(value)<5 else "long"), form+[("m",value)], error="invalid_m")
     submit("extra-probe", form+[("m","1"),("m","2")], error="invalid_m")
@@ -98,16 +113,33 @@ def verify(url, root):
     submit("oversize",files=[("image","big.jpg","image/jpeg",bytes(10*1024*1024+1))],error="image_too_large")
     if submit("recovery",form+[("k","1")])["results"] != submit("prefix",form)["results"][:1]:
         raise AssertionError("ranking changed after invalid requests")
-    pairs = json.loads(get("/api/duplicates"))["pairs"]
+    catalogue = json.loads(get("/api/duplicates"))
+    pairs = catalogue["pairs"]
     truth = json.loads((root / "copydays/gt_copydays.json").read_text())
     import pyarrow.parquet as pq
     distractors = pq.read_table(root / "mini/parquet/caltech256", columns=["id"])["id"].to_pylist()
     gallery = set(truth).union(map(str,distractors))
     matrix = confusion(pairs,truth,gallery)
-    exps = Counter(r["exp"] for r in json.loads(get("/api/experiments"))["runs"])
+    geometry = catalogue.get("geometry_pairs", [])
+    extra = {}
+    if geometry:
+        if (len({p["right"]["image_id"] for p in geometry}) != len(geometry)
+                or any(p["support"] < max(p["min_support"], p["margin"]*p["runner"]) for p in geometry)):
+            raise AssertionError("invalid spatial evidence or duplicate query")
+        extra = dict(geometry=confusion(geometry,truth,gallery), geometry_pairs=len(geometry))
+        for side in ("left","right"):
+            if not get(geometry[0][side]["thumbnail_url"]).startswith(b"\xff\xd8"):
+                raise AssertionError("geometry thumbnail is not a JPEG")
+    runs = json.loads(get("/api/experiments"))["runs"]
+    for r in runs:
+        if r["file"] == "e07_geometry.csv" and r["split"] == "all":
+            checked = matrix if r["method"] == "union" else extra["geometry"]
+            if any(checked[r["attack"]][k] != r[k] for k in ("tp", "fp", "fn")):
+                raise AssertionError("dashboard metrics disagree with served predictions")
+    exps = Counter(r["exp"] for r in runs)
     if set(exps) != {f"e{i:02}" for i in range(1,14)}:
         raise AssertionError("missing dashboard experiment")
-    return dict(http=cases, experiments=exps, gallery=len(gallery), copydays=matrix,
+    return dict(http=cases, experiments=exps, gallery=len(gallery), copydays=matrix, **extra,
                 pairs=len(pairs), clusters=len({p["cluster_id"] for p in pairs}))
 
 

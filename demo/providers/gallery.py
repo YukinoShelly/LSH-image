@@ -12,12 +12,13 @@ from threading import Lock
 import numpy as np
 
 from features.whiten import Whitening, l2_normalize
+from lsh.angular import AngularIndex
 from lsh.multiprobe import probe_keys
 from lsh.simhash import project
 from pipeline.query_batch import select_top
 from .fixture import ImageCatalog
 from .read_views import DuplicateGallery, experiments
-from .interfaces import FeatureExtractor, QueryImage, QueryValidationError, RankedHit, SearchOutcome
+from .interfaces import FeatureExtractor, QueryImage, QueryValidationError, RankedHit, SearchOutcome, SignatureScan
 
 
 class LoadedIndex:
@@ -128,6 +129,7 @@ class LSHSearchProvider:
         self.extractor = DeepFeatureExtractor(index) if extractor is None else extractor
         self.retriever = SimHashCandidateRetriever()
         self.reranker = CosineReranker(index)
+        self.angular = AngularIndex(index.vectors, index.planes)
 
     def _recall_at_100(self, vector, candidates, exclude):
         """Demo-only exact baseline. It never supplies results to the reranker."""
@@ -140,7 +142,10 @@ class LSHSearchProvider:
         truth = {str(i) for i in self.index.ids[order]}
         return len(truth.intersection(candidates)) / 100
 
-    def search(self, query: QueryImage, k: int = 10, *, m: int | None = None) -> SearchOutcome:
+    def search(self, query: QueryImage, k: int = 10, *, m: int | None = None,
+               mode: str = "bands") -> SearchOutcome:
+        if mode not in ("bands", "angular") or (mode == "angular" and m is not None):
+            raise QueryValidationError("invalid_mode", "签名筛选不能与多探针参数同时使用。")
         if not isinstance(query, QueryImage):
             raise QueryValidationError("invalid_image", "检索输入必须是已解码的图片。")
         if isinstance(k, bool) or not isinstance(k, int) or k < 1:
@@ -149,10 +154,18 @@ class LSHSearchProvider:
             raise QueryValidationError("invalid_m", f"当前索引支持 0 到 {self.max_probes} 个额外探针。")
         vector = self.extractor.extract(query)
         exclude = self.index.exact_ids(query)
-        ids = [i for i in self.retriever.candidates(vector, self.index, m=m) if i not in exclude]
+        scan = None
+        if mode == "angular":
+            rows = self.angular.positions(vector)
+            candidates = map(str, self.index.ids[rows])
+            scan = SignatureScan(len(self.angular.codes), self.angular.bits, self.angular.radius)
+        else:
+            candidates = self.retriever.candidates(vector, self.index, m=m)
+        ids = [i for i in candidates if i not in exclude]
         ranked = self.reranker.rerank(vector, ids, k)
         recall = self._recall_at_100(vector, ids, exclude) if self.measure_recall else None
-        return SearchOutcome("ready", "lsh", ranked, candidate_count=len(ids), recall_at_100=recall)
+        return SearchOutcome("ready", "lsh", ranked, candidate_count=len(ids),
+                             recall_at_100=recall, signature_scan=scan)
 
 
 class IndexCatalog(ImageCatalog):

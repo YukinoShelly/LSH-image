@@ -5,6 +5,7 @@
   const api = window.LSHApiClient;
 
   const state = {
+    mode: "bands",
     activeView: "search", // "search" | "duplicates" | "experiments"
     k: 10,
     examples: [],
@@ -169,9 +170,28 @@
     });
   }
 
+  function setMode(mode) {
+    const angular = mode === "angular";
+    state.mode = mode;
+    document.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+    });
+    document.getElementById("probeSetting").hidden = angular;
+    document.getElementById("scanSetting").hidden = !angular;
+    document.getElementById("probeHelp").hidden = angular;
+    document.getElementById("scanHelp").hidden = !angular;
+    document.getElementById("countLabel").textContent = angular ? "精排图片" : "候选图片";
+    document.getElementById("rateLabel").textContent = angular ? "精排比例" : "候选率";
+    document.getElementById("modeCaption").textContent =
+      angular ? "扫描全库签名后精排" : "合并相邻桶后精排";
+    if (state.lastRequest) executeSearch(state.lastRequest);
+  }
+
   function renderProbeMetrics(response) {
     if (!el.probePanel) return;
     const size = Number(el.probePanel.dataset.librarySize);
+    const scan = document.getElementById("signatureCount");
+    if (scan) scan.textContent = response?.signature_scan?.count.toLocaleString("zh-CN") ?? "—";
     const count = response?.candidate_count;
     const recall = response?.recall_at_100;
     el.candidateCount.textContent = count === undefined ? "—" : count.toLocaleString("zh-CN") + " 张";
@@ -329,7 +349,8 @@
 
   async function executeSearch(requestSpec) {
     const token = ++state.searchToken;
-    if (el.probeSlider) requestSpec = { ...requestSpec, m: el.probeSlider.valueAsNumber };
+    if (el.probeSlider) requestSpec = { ...requestSpec, mode: state.mode,
+      m: state.mode === "bands" ? el.probeSlider.valueAsNumber : undefined };
     state.lastRequest = requestSpec;
     state.results = [];
     closeLightbox();
@@ -510,7 +531,7 @@
     control_crop: "中心裁剪 · 本地对照", control_jpeg: "JPEG 压缩 · 本地对照"
   };
 
-  function renderDuplicatePairs({ pairs, clusters, clusters_total, threshold, hamming_threshold, algo, tier }) {
+  function renderDuplicatePairs({ pairs, geometry_pairs, clusters, clusters_total, threshold, hamming_threshold, algo, tier }) {
     if (Array.isArray(clusters) && clusters.length) {
       state.duplicates = { allPairs: pairs, clusters, clusterId: null };
       renderDuplicateClusters({ clustersTotal: clusters_total, threshold,
@@ -518,6 +539,17 @@
       return displayPairs(pairs);
     }
     const filters = document.getElementById("dupFilters");
+    const method = document.getElementById("dupMethod");
+    if (geometry_pairs?.length) {
+      const baseline = pairs;
+      document.getElementById("dupMethodLabel").hidden = false;
+      if (!method.onchange && params.get("verify") === "geometry") method.value = "geometry";
+      if (method.value === "geometry") pairs = geometry_pairs;
+      method.onchange = () => {
+        document.getElementById("dupErrors").checked = false;
+        renderDuplicatePairs({ pairs: baseline, geometry_pairs });
+      };
+    }
     const attack = document.getElementById("dupAttack");
     const cluster = document.getElementById("dupCluster");
     const errors = document.getElementById("dupErrors");
@@ -676,13 +708,23 @@
     el.dupPairLabel.textContent = `${pair.pair_id} · ${pair.label}`;
     el.dupVariantType.textContent = attackNames[pair.variant_type] || pair.variant_type;
     document.getElementById("dupMatchRow").hidden = !pair.method;
-    if (pair.method) {
+    const geometric = Number.isInteger(pair.support);
+    document.getElementById("dupMatch").previousElementSibling.textContent = geometric
+      ? "几何一致图块 · 第一名 / 次名" : "命中方式 · 余弦相似度 / 阈值";
+    if (geometric) {
+      document.getElementById("dupMatch").textContent =
+        `${pair.support} / ${pair.runner}（至少 ${pair.min_support} 个，且 ≥ 次名的 ${pair.margin} 倍）`;
+    } else if (pair.method) {
       document.getElementById("dupMatch").textContent =
         `${pair.method} · ${pair.cosine_score.toFixed(4)} / ${pair.cosine_threshold.toFixed(2)}`;
     }
     el.dupPairIds.previousElementSibling.textContent = role + " ↔ " + rightRole;
     el.dupPairIds.textContent = `${left.image_id}（${left.title}） ↔ ${right.image_id}（${right.title}）`;
-    el.dupDistanceMeta.textContent = `${pair.hamming_distance ?? "未计算"} / ${pair.threshold ?? "未计算"}`;
+    el.dupDistanceMeta.previousElementSibling.textContent = geometric
+      ? "汉明距离 / 余弦相似度" : "汉明距离 / 阈值";
+    el.dupDistanceMeta.textContent = geometric
+      ? `${pair.hamming_distance} / ${pair.cosine_score.toFixed(4)}`
+      : `${pair.hamming_distance ?? "未计算"} / ${pair.threshold ?? "未计算"}`;
   }
 
   function toggleDuplicateSide(targetSide = null) {
@@ -999,6 +1041,13 @@
     const initialK = Number(params.get("k"));
     if ([1, 5, 10].includes(initialK)) state.k = initialK;
     updateKButtons();
+
+    if (document.getElementById("scanSetting")) {
+      document.querySelectorAll("[data-mode]").forEach(btn => btn.addEventListener("click", () => {
+        if (btn.dataset.mode !== state.mode) setMode(btn.dataset.mode);
+      }));
+      if (params.get("mode") === "angular") setMode("angular");
+    }
 
     if (el.probeSlider) {
       el.probeSlider.value = el.probeSlider.defaultValue;

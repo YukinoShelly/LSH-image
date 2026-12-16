@@ -13,6 +13,7 @@ TABLES = {
     "e02_measured_s.csv": ("e02", "", "b r m recall cand_rate"),
     "e02_probe_grid_s.csv": ("e02", "", "b r m recall cand_rate pareto"),
     "e02_probe_grid_m.csv": ("e02", "", "b r m recall cand_rate pareto"),
+    "e03_angular.csv": ("e03", "tier seed", "bits radius library signatures_scanned cand_rate max_rate recall_at_100 map_at_100 map_loss median_search_ms"),
     "e03_binary_filter.csv": ("e03", "tier", "bits raw_cand_rate raw_recall_at_100 rerank_rate recall_at_100 map_at_100"),
     "metrics_e03.csv": ("e03", "algo tier", "b r m lsh_map recall_at_100 cand_rate"),
     "e04_scale_s.csv": ("e04", "source label tier", "records median_s"),
@@ -24,6 +25,7 @@ TABLES = {
     "e11_cc_s.csv": ("e11", "algo tier", "threshold largest clusters iterations purity_multi"),
     "e12_mapreduce_s.csv": ("e12", "engine tier", "input_pairs buckets median_s"),
     "e13_mllib_mini.csv": ("e13", "algo tier", "compared max_distance_error recall build_s query_s"),
+    "e07_geometry.csv": ("e07", "attack method split", "queries tp fp fn precision recall absent_false_accepts"),
     "e07_pr_copydays.csv": ("e07", "attack method tier source", "precision recall f1 tp fp fn"),
 }
 
@@ -69,6 +71,8 @@ def experiments(directory):
                     else:
                         row["tier"] = "M" if filename.endswith("_m.csv") else "S"
                         row["group"] = f"{row['tier']} · 本机 / m={row['m']}"
+                if filename == "e07_geometry.csv":
+                    row["tier"] = "Copydays"
                 row.setdefault("tier", "S")
                 runs.append(dict(row, file=filename, exp=exp))
     return {"source": "csv" if runs else "none", "runs": runs}
@@ -81,6 +85,12 @@ class DuplicateGallery:
         if directory is None:
             return
         root = Path(directory).resolve()
+        self.response["pairs"] = self._register(root, "duplicates/")
+        geometry = root / "geometry"
+        if not geometry.is_symlink() and (geometry / "pairs.json").is_file():
+            self.response["geometry_pairs"] = self._register(geometry, "duplicates/geometry/")
+
+    def _register(self, root, prefix):
         payload = json.loads((root / "pairs.json").read_text(encoding="utf-8"))
         for pair in payload["pairs"]:
             for side in ("left", "right"):
@@ -89,8 +99,8 @@ class DuplicateGallery:
                 if not re.fullmatch(r"[0-9]{1,19}", image_id):
                     raise ValueError("invalid duplicate image id")
                 path = root / f"{image_id}.jpg"
-                filename = f"duplicates/{path.name}"
+                filename = f"{prefix}{path.name}"
                 if photo["thumbnail_url"] != "/media/" + filename or path.is_symlink() or not path.is_file():
                     raise ValueError(f"invalid E7 thumbnail for {image_id}")
                 self.files[filename] = path
-            self.response["pairs"].append(pair)
+        return payload["pairs"]

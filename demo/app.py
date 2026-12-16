@@ -149,6 +149,7 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
             limit = getattr(search_provider, "max_probes", getattr(search_provider, "probe_limit", None))
             indexed = getattr(image_catalog, "lsh_index", None)
             return render_template("index.html", library=library, max_probes=limit,
+                                   angular=getattr(search_provider, "angular", None),
                                    indexed_count=getattr(indexed, "images", 0),
                                    default_probes=app.config.get("DEFAULT_PROBES", 0))
         return Response(PLACEHOLDER, content_type="text/html; charset=utf-8")
@@ -168,9 +169,17 @@ def create_app(provider: SearchProvider | None = None, catalog: ImageCatalog | N
     @app.post("/api/search")
     def search():
         query, k, m = _parse_query(image_catalog)
-        if m is None and hasattr(search_provider, "max_probes"):
-            m = app.config.get("DEFAULT_PROBES", 0)
-        outcome = _run_search(search_provider, query, k, m)
+        modes = [*request.form.getlist("mode"), *request.files.getlist("mode")]
+        if modes == ["angular"]:
+            if m is not None or getattr(search_provider, "angular", None) is None:
+                raise QueryValidationError("invalid_mode", "签名筛选需要真实图库，且不能同时指定 m。")
+            outcome = search_provider.search(query, k, mode="angular")
+        else:
+            if modes and modes != ["bands"]:
+                raise QueryValidationError("invalid_mode", "检索模式只能为 bands 或 angular，且不能重复。")
+            if m is None and hasattr(search_provider, "max_probes"):
+                m = app.config.get("DEFAULT_PROBES", 0)
+            outcome = _run_search(search_provider, query, k, m)
         return jsonify(outcome.to_dict(_request_id()))
 
     @app.get("/media/<path:filename>")
