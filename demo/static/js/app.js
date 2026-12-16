@@ -7,6 +7,7 @@
   const state = {
     activeView: "search", // "search" | "duplicates" | "experiments"
     k: 10,
+    m: 0, // C-6 多探针数，0/1/2；只有真实检索器会改变候选集
     examples: [],
     query: null,
     lastRequest: null,
@@ -17,9 +18,12 @@
     lightboxIndex: -1,
     duplicates: {
       pairs: [],
+      clusters: [],
+      clusterId: null,
       selectedIndex: 0,
       showingSide: "left"
-    }
+    },
+    charts: []
   };
 
   // DOM 引用
@@ -60,6 +64,9 @@
     dupErrorText: document.getElementById("dupErrorText"),
     dupEmptyBox: document.getElementById("dupEmptyBox"),
     dupContentLayout: document.getElementById("dupContentLayout"),
+    dupClusterSection: document.getElementById("dupClusterSection"),
+    dupClusterMeta: document.getElementById("dupClusterMeta"),
+    dupClusterList: document.getElementById("dupClusterList"),
     dupPairsList: document.getElementById("dupPairsList"),
     dupViewport: document.getElementById("dupViewport"),
     dupActiveImg: document.getElementById("dupActiveImg"),
@@ -79,6 +86,13 @@
     expEmptyBox: document.getElementById("expEmptyBox"),
     expRunsTableWrap: document.getElementById("expRunsTableWrap"),
     expRunsTbody: document.getElementById("expRunsTbody"),
+    expCharts: document.getElementById("expCharts"),
+    expChartsNote: document.getElementById("expChartsNote"),
+    chartE2: document.getElementById("chartE2"),
+    chartE3: document.getElementById("chartE3"),
+    chartE4: document.getElementById("chartE4"),
+    chartE5: document.getElementById("chartE5"),
+    chartE11: document.getElementById("chartE11"),
     // Lightbox
     lightboxModal: document.getElementById("lightboxModal"),
     lightboxBackdrop: document.getElementById("lightboxBackdrop"),
@@ -112,7 +126,11 @@
       empty: el.expEmptyBox,
       content: el.expRunsTableWrap,
       fetchData: api.getExperiments,
-      render: renderExperimentRuns
+      render: renderExperimentRuns,
+      onStart: () => {
+        disposeCharts();
+        el.expCharts.hidden = true;
+      }
     }
   };
 
@@ -149,6 +167,24 @@
       btn.classList.toggle("is-active", selected);
       btn.setAttribute("aria-pressed", String(selected));
     });
+  }
+
+  // C-6：多探针滑块（手册 7.4）。m 只改变查询端桶查找次数 B×(1+m)。
+  function updateMButtons() {
+    document.querySelectorAll("[data-m]").forEach((btn) => {
+      const selected = Number(btn.dataset.m) === state.m;
+      btn.classList.toggle("is-active", selected);
+      btn.setAttribute("aria-pressed", String(selected));
+    });
+  }
+
+  function candidateNote(resp, requestSpec) {
+    const parts = [];
+    if (Number.isInteger(resp.candidate_count)) {
+      parts.push(`候选 ${resp.candidate_count} 张（m=${requestSpec.m ?? state.m}）`);
+    }
+    parts.push("点击结果查看完整图像");
+    return parts.join(" · ");
   }
 
   function hideAllSearchStates() {
@@ -334,7 +370,7 @@
       renderGalleryResults(results);
       const sourceText = formatSourceLabel(resp.source, resp.status);
       el.resultsSummaryText.textContent = `返回 ${results.length} 张匹配图像（请求上限 k=${requestSpec.k}）`;
-      el.resultsSubtleNote.textContent = "点击结果查看完整图像";
+      el.resultsSubtleNote.textContent = candidateNote(resp, requestSpec);
       setSearchBadge(sourceText, "source");
     } catch (err) {
       if (token !== state.searchToken) return;
@@ -370,7 +406,7 @@
       displayLabel: example.image_id
     };
     updateQueryPanelUI();
-    executeSearch({ imageId: example.image_id, k: state.k });
+    executeSearch({ imageId: example.image_id, k: state.k, m: state.m });
   }
 
   function handleUserFileUpload(file) {
@@ -385,7 +421,7 @@
       displayLabel: file.name || "未命名文件"
     };
     updateQueryPanelUI();
-    executeSearch({ file, k: state.k });
+    executeSearch({ file, k: state.k, m: state.m });
   }
 
   // Lightbox 大图查看器
@@ -434,6 +470,7 @@
     }
 
     screen.phase = "loading";
+    if (screen.onStart) screen.onStart();
     setReadViewBadge(view, screen, `正在读取${screen.name}…`, "neutral");
     screen.sourceBadge.hidden = true;
     screen.loading.hidden = false;
@@ -462,20 +499,95 @@
     }
   }
 
-  function renderDuplicatePairs({ pairs }) {
-    state.duplicates = { pairs, selectedIndex: 0, showingSide: "left" };
+  function renderDuplicatePairs({ pairs, clusters, clusters_total: clustersTotal,
+                                  threshold, hamming_threshold: hammingThreshold,
+                                  algo, tier }) {
+    state.duplicates = {
+      pairs,
+      clusters: Array.isArray(clusters) ? clusters : [],
+      clusterId: null,
+      selectedIndex: 0,
+      showingSide: "left"
+    };
+    renderDuplicateClusters({ clustersTotal, threshold, hammingThreshold, algo, tier });
+    renderDuplicatePairList();
+    return pairs.length > 0 || state.duplicates.clusters.length > 0;
+  }
+
+  // C-6：真实结果才有的簇列表（E11 连通分量）。没有 clusters 字段时整段隐藏，
+  // fixture 演示保持原来的单图对行为。
+  function renderDuplicateClusters({ clustersTotal, threshold, hammingThreshold, algo, tier }) {
+    const clusters = state.duplicates.clusters;
+    const hasClusters = clusters.length > 0;
+    el.dupClusterSection.hidden = !hasClusters;
+    el.dupClusterList.innerHTML = "";
+    if (!hasClusters) return;
+
+    const scope = [];
+    if (algo) scope.push(`${algo} / ${tier ?? "—"}`);
+    if (threshold !== null && threshold !== undefined) scope.push(`τ≥${threshold}`);
+    if (hammingThreshold !== null && hammingThreshold !== undefined) {
+      scope.push(`汉明 ≤ ${hammingThreshold}`);
+    }
+    scope.push(`共 ${clustersTotal ?? clusters.length} 个簇，显示最大的 ${clusters.length} 个`);
+    el.dupClusterMeta.textContent = scope.join(" · ");
+
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "dup-cluster-item is-selected";
+    all.dataset.clusterId = "";
+    all.innerHTML = `<span class="dup-cluster-item__label">全部簇（${clusters.length}）</span>`;
+    all.addEventListener("click", () => selectDuplicateCluster(null));
+    el.dupClusterList.appendChild(all);
+
+    clusters.forEach((cluster) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dup-cluster-item";
+      btn.dataset.clusterId = cluster.cluster_id;
+      const thumbs = cluster.members.slice(0, 4)
+        .map((member) => `<img src="${escapeAttr(member.thumbnail_url)}" alt="" />`)
+        .join("");
+      btn.innerHTML = `
+        <span class="dup-cluster-item__thumbs">${thumbs}</span>
+        <span class="dup-cluster-item__label">${escapeHtml(cluster.label)}</span>
+      `;
+      btn.addEventListener("click", () => selectDuplicateCluster(cluster.cluster_id));
+      el.dupClusterList.appendChild(btn);
+    });
+  }
+
+  function selectDuplicateCluster(clusterId) {
+    state.duplicates.clusterId = clusterId;
+    el.dupClusterList.querySelectorAll("[data-cluster-id]").forEach((button) => {
+      const selected = button.dataset.clusterId === (clusterId ?? "");
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    renderDuplicatePairList();
+  }
+
+  function visibleDuplicatePairs() {
+    const { pairs, clusterId } = state.duplicates;
+    return clusterId === null ? pairs : pairs.filter((pair) => pair.cluster_id === clusterId);
+  }
+
+  function renderDuplicatePairList() {
+    const pairs = visibleDuplicatePairs();
+    state.duplicates.selectedIndex = 0;
     el.dupPairsList.innerHTML = "";
-    pairs.forEach(({ pair_id, label, left, right, variant_type }, index) => {
+    pairs.forEach(({ pair_id, label, left, right, variant_type, hamming_distance: distance }, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "dup-pair-item";
+      const metric = distance === null || distance === undefined ? "" : ` · d_H=${distance}`;
       btn.innerHTML = `
         <span class="dup-pair-item__thumbs">
           <img src="${escapeAttr(left.thumbnail_url)}" alt="" />
           <img src="${escapeAttr(right.thumbnail_url)}" alt="" />
         </span>
         <span class="dup-pair-item__label">${escapeHtml(label)} · ${escapeHtml(pair_id)}</span>
-        <span class="dup-pair-item__type">${escapeHtml(left.image_id)} ↔ ${escapeHtml(right.image_id)} (${escapeHtml(variant_type)})</span>
+        <span class="dup-pair-item__type">${escapeHtml(left.image_id)} ↔ ${escapeHtml(right.image_id)} (${escapeHtml(variant_type)}${metric})</span>
       `;
       btn.addEventListener("click", () => {
         selectDuplicatePair(index);
@@ -483,7 +595,7 @@
       el.dupPairsList.appendChild(btn);
     });
     if (pairs.length > 0) selectDuplicatePair(0);
-    return pairs.length > 0;
+    if (pairs.length === 0) el.dupDistanceMeta.textContent = "该簇没有可显示的内边";
   }
 
   function selectDuplicatePair(index) {
@@ -497,7 +609,7 @@
   }
 
   function renderActiveDuplicatePair() {
-    const pair = state.duplicates.pairs[state.duplicates.selectedIndex];
+    const pair = visibleDuplicatePairs()[state.duplicates.selectedIndex];
     if (!pair) return;
 
     const { left, right } = pair;
@@ -523,21 +635,248 @@
   }
 
   function toggleDuplicateSide(targetSide = null) {
-    if (!state.duplicates.pairs.length) return;
+    if (!visibleDuplicatePairs().length) return;
     state.duplicates.showingSide =
       targetSide || (state.duplicates.showingSide === "left" ? "right" : "left");
     renderActiveDuplicatePair();
   }
 
   function renderExperimentRuns({ runs }) {
-    el.expRunsTbody.innerHTML = runs.map(({ run_id, name, tier, status }) => `
+    el.expRunsTbody.innerHTML = runs.map(({ run_id, name, tier, status, file, rows }) => `
       <tr>
         <td>${escapeHtml(run_id ?? "—")}</td>
         <td>${escapeHtml(name ?? "—")}</td>
         <td>${escapeHtml(tier ?? "—")}</td>
-        <td>${escapeHtml(status ?? "—")}</td>
+        <td>${escapeHtml(status ?? "—")}${file ? ` · ${escapeHtml(file)}` : ""}${Number.isInteger(rows) ? ` · ${rows} 行` : ""}</td>
       </tr>`).join("");
+    renderExperimentCharts(runs);
     return runs.length > 0;
+  }
+
+  // ---------------------------------------------------------------- C-6 图表
+  // 图表数据全部来自 /api/experiments 里的 results CSV 行（字符串），这里只做
+  // 类型转换与分组；没有 ECharts 时给出提示，表格仍可用。
+
+  const CHART_COLORS = ["#2f6feb", "#e8590c", "#2f9e44", "#ae3ec9", "#f08c00", "#0c8599"];
+
+  function numeric(value) {
+    if (value === "" || value === null || value === undefined) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  // 按**列名**选表，而不是按文件名前缀猜：results 目录里同一族往往有两三张表
+  // （e05_parallelism_s.csv 与 e05_cpu_probe.csv 都以 e05_ 开头），按前缀取第一个
+  // 会拿到没有 speedup/efficiency 列的那张，图会静默画空。`prefer` 只用来在同样
+  // 满足列名要求的表里挑更合适的一张。
+  function findRun(runs, required, prefer = []) {
+    const candidates = runs.filter((run) =>
+      Array.isArray(run.data) && run.data.length > 0 &&
+      Array.isArray(run.fields) && required.every((name) => run.fields.includes(name)));
+    if (candidates.length === 0) return null;
+    for (const prefix of prefer) {
+      const hit = candidates.find((run) => run.run_id === prefix ||
+        String(run.run_id).startsWith(`${prefix}_`));
+      if (hit) return hit;
+    }
+    return candidates[0];
+  }
+
+  function rowsOf(runs, required, prefer) {
+    const run = findRun(runs, required, prefer);
+    return run ? run.data : [];
+  }
+
+  function disposeCharts() {
+    state.charts.forEach((chart) => chart.dispose());
+    state.charts = [];
+    [el.chartE2, el.chartE3, el.chartE4, el.chartE5, el.chartE11].forEach((node) => {
+      if (node) node.innerHTML = "";
+    });
+  }
+
+  function drawChart(node, option, drawn) {
+    if (!node || !drawn) return;
+    const chart = window.echarts.init(node, null, { renderer: "canvas" });
+    chart.setOption(option);
+    state.charts.push(chart);
+  }
+
+  function lineSeries(name, data, colorIndex = 0, extra = {}) {
+    return {
+      name,
+      type: "line",
+      smooth: false,
+      showSymbol: true,
+      symbolSize: 6,
+      data,
+      lineStyle: { width: 2 },
+      itemStyle: { color: CHART_COLORS[colorIndex % CHART_COLORS.length] },
+      ...extra
+    };
+  }
+
+  // 数值 x 轴的折线：每个系列只带自己的 [x, y] 点对。
+  // 不能把多组点塞进一条共享分类轴：两个族扫的网格不同（E11 的 simhash 是
+  // 0.75/0.80/0.85/0.90，mih 是 0.875/0.90625/0.9375），共用分类轴会在别人
+  // 的格子上写出 null，ECharts 便就地断线，看起来像“缺测”，其实每条线只是
+  // 没在那个 τ 上测过。按各自的点连线既不断，也不会把两组数据接在一起。
+  function xySeries(name, points, colorIndex = 0, extra = {}) {
+    return lineSeries(name, points, colorIndex, extra);
+  }
+
+  function pointsOf(groupRows, xField, yField) {
+    return groupRows
+      .map((row) => [numeric(row[xField]), numeric(row[yField])])
+      .filter(([x, y]) => x !== null && y !== null)
+      .sort((left, right) => left[0] - right[0]);
+  }
+
+  function baseOption(xLabels, series, yAxisExtra = {}) {
+    return {
+      grid: { left: 56, right: 56, top: 48, bottom: 44 },
+      tooltip: { trigger: "axis" },
+      legend: { top: 8, type: "scroll" },
+      xAxis: { type: "category", data: xLabels, boundaryGap: false, name: "配置 / 规模 / 分区数" },
+      yAxis: { type: "value", ...yAxisExtra },
+      series
+    };
+  }
+
+  function drawE2(runs) {
+    const measured = rowsOf(runs, ["b", "r", "m", "recall", "cand_rate"], ["e02_measured"]);
+    const theory = rowsOf(runs, ["b", "r", "R_hat", "C_hat"], ["params_grid"]);
+    if (!measured.length || !theory.length) return false;
+    const theoryByKey = new Map(theory.map((row) => [`${row.b},${row.r}`, row]));
+    const rows = measured.filter((row) => String(row.m) === "0");
+    if (!rows.length) return false;
+    const labels = rows.map((row) => `(${row.b},${row.r})`);
+    const recallMeasured = rows.map((row) => numeric(row.recall));
+    const candMeasured = rows.map((row) => numeric(row.cand_rate));
+    const recallTheory = rows.map((row) => numeric(theoryByKey.get(`${row.b},${row.r}`)?.R_hat));
+    const candTheory = rows.map((row) => numeric(theoryByKey.get(`${row.b},${row.r}`)?.C_hat));
+    drawChart(el.chartE2, baseOption(labels, [
+      lineSeries("实测召回率（recall）", recallMeasured, 0),
+      lineSeries("理论召回率 R̂", recallTheory, 0, { lineStyle: { width: 2, type: "dashed" } }),
+      lineSeries("实测候选率", candMeasured, 1),
+      lineSeries("理论候选率 Ĉ", candTheory, 1, { lineStyle: { width: 2, type: "dashed" } })
+    ], { min: 0, max: 1, name: "比例" }), true);
+    return true;
+  }
+
+  function drawE3(runs) {
+    const rows = rowsOf(runs, ["b", "r", "m", "brute_map", "lsh_map"], ["e03"]);
+    if (!rows.length) return false;
+    const labels = rows.map((row) => `${row.b}/${row.r}/m${row.m}`);
+    const brute = rows.map((row) => numeric(row.brute_map));
+    const lsh = rows.map((row) => numeric(row.lsh_map));
+    drawChart(el.chartE3, baseOption(labels, [
+      lineSeries("暴力余弦 mAP", brute, 2, { lineStyle: { width: 2, type: "dashed" } }),
+      lineSeries("LSH 重排 mAP", lsh, 0)
+    ], { min: 0.84, max: 0.88, name: "mAP" }), true);
+    return true;
+  }
+
+  function drawE4(runs) {
+    const rows = rowsOf(runs, ["label", "median_s", "shuffle_read_bytes"], ["e04_scale"]);
+    if (!rows.length) return false;
+    const labels = rows.map((row) => row.label ?? String(row.records));
+    const seconds = rows.map((row) => numeric(row.median_s));
+    const shuffleMb = rows.map((row) => {
+      const bytes = numeric(row.shuffle_read_bytes);
+      return bytes === null ? null : Number((bytes / 1e6).toFixed(2));
+    });
+    drawChart(el.chartE4, {
+      ...baseOption(labels, [
+        lineSeries("建索引耗时中位数（s）", seconds, 0),
+        lineSeries("Shuffle 读取（MB）", shuffleMb, 1, { yAxisIndex: 1 })
+      ], { name: "秒" }),
+      yAxis: [
+        { type: "value", name: "秒" },
+        { type: "value", name: "MB" }
+      ],
+      xAxis: { type: "category", data: labels, boundaryGap: false, name: "规模档位" }
+    }, true);
+    return true;
+  }
+
+  function drawE5(runs) {
+    const rows = rowsOf(
+      runs,
+      ["algo", "workers", "partitions", "speedup", "efficiency"],
+      ["e05_parallelism"],
+    );
+    if (!rows.length) return false;
+    const groups = new Map();
+    rows.forEach((row) => {
+      const key = `${row.algo} · ${row.workers} worker`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    });
+    const series = [];
+    [...groups.entries()].forEach(([name, groupRows], index) => {
+      series.push(xySeries(`${name} 加速比`, pointsOf(groupRows, "partitions", "speedup"), index));
+      series.push(xySeries(`${name} 并行效率`,
+        pointsOf(groupRows, "partitions", "efficiency"), index,
+        { lineStyle: { width: 2, type: "dashed" } }));
+    });
+    drawChart(el.chartE5, {
+      grid: { left: 56, right: 56, top: 48, bottom: 44 },
+      tooltip: { trigger: "axis" },
+      legend: { top: 8, type: "scroll" },
+      xAxis: { type: "value", name: "分区数 P", min: 0, axisLabel: { formatter: "P={value}" } },
+      yAxis: { type: "value", min: 0, name: "加速比 / 效率" },
+      series
+    }, true);
+    return true;
+  }
+
+  function drawE11(runs) {
+    const rows = rowsOf(
+      runs, ["algo", "threshold", "purity_multi", "iterations"], ["e11_cc"],
+    );
+    if (!rows.length) return false;
+    const grouped = new Map();
+    rows.forEach((row) => {
+      if (!grouped.has(row.algo)) grouped.set(row.algo, []);
+      grouped.get(row.algo).push(row);
+    });
+    const series = [];
+    [...grouped.entries()].forEach(([algo, groupRows], index) => {
+      series.push(xySeries(`${algo} 簇纯度`,
+        pointsOf(groupRows, "threshold", "purity_multi"), index));
+      series.push(xySeries(`${algo} 迭代轮数`,
+        pointsOf(groupRows, "threshold", "iterations"), index, { yAxisIndex: 1 }));
+    });
+    drawChart(el.chartE11, {
+      grid: { left: 56, right: 72, top: 48, bottom: 44 },
+      tooltip: { trigger: "axis" },
+      legend: { top: 8, type: "scroll" },
+      xAxis: { type: "value", name: "相似度阈值 τ", scale: true },
+      yAxis: [
+        { type: "value", min: 0, max: 1, name: "纯度" },
+        { type: "value", name: "轮数" }
+      ],
+      series
+    }, true);
+    return true;
+  }
+
+  function renderExperimentCharts(runs) {
+    disposeCharts();
+    el.expCharts.hidden = false;
+    if (!window.echarts) {
+      el.expChartsNote.textContent =
+        "ECharts 未加载（/static/js/vendor/echarts.min.js 缺失），下方表格数据仍然可用。";
+      el.expChartsNote.hidden = false;
+      return;
+    }
+    const drawn = [
+      drawE2(runs), drawE3(runs), drawE4(runs), drawE5(runs), drawE11(runs)
+    ].filter(Boolean).length;
+    el.expChartsNote.hidden = drawn > 0;
+    el.expChartsNote.textContent = drawn > 0 ? "" : "没有可绘制的曲线（results 目录里还没有对应 CSV）。";
+    el.expCharts.hidden = drawn === 0;
   }
 
   // 顶层视图切换
@@ -609,6 +948,13 @@
     const initialK = Number(params.get("k"));
     if ([1, 5, 10].includes(initialK)) state.k = initialK;
     updateKButtons();
+    const initialM = Number(params.get("m"));
+    if ([0, 1, 2].includes(initialM) && params.get("m") !== null) state.m = initialM;
+    updateMButtons();
+
+    window.addEventListener("resize", () => {
+      state.charts.forEach((chart) => chart.resize());
+    });
 
     // 绑定视图切换
     document.querySelectorAll("[data-view-tab]").forEach((tab) => {
@@ -624,6 +970,19 @@
         updateKButtons();
         if (state.lastRequest) {
           executeSearch({ ...state.lastRequest, k: nextK });
+        }
+      });
+    });
+
+    // 绑定多探针滑块（m = 0 / 1 / 2，C-6）
+    document.querySelectorAll("[data-m]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextM = Number(btn.dataset.m);
+        if (!Number.isInteger(nextM) || nextM === state.m) return;
+        state.m = nextM;
+        updateMButtons();
+        if (state.lastRequest) {
+          executeSearch({ ...state.lastRequest, m: nextM });
         }
       });
     });

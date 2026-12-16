@@ -43,6 +43,7 @@ import numpy as np
 
 from common.config import load_config
 from eval.metrics import average_precision
+from eval.spark_metrics import UNIFIED_FIELDS, StageRecorder, collect_stage_metrics
 from pipeline.build_index import params_from_config
 from pipeline.query_batch import query_batch
 
@@ -52,19 +53,13 @@ __all__ = [
     "measure_oracle",
     "measure_lsh",
     "load_e02_measured",
-    "write_metrics",
 ]
 
 DESCRIPTION = "E3 端到端准确率：暴力 mAP vs LSH+重排 mAP（A-8）"
 
-#: Unified experiment header, contract 16.5. Fields that do not apply stay empty.
-E3_FIELDS = [
-    "exp", "tier", "algo", "feature", "b", "r", "m", "k_sig", "seed",
-    "n_parts", "workers",
-    "brute_map", "lsh_map", "map_loss", "recall_at_100", "cand_rate",
-    "pred_recall", "pred_cand_rate",
-    "stage_time_s", "shuffle_read_bytes", "shuffle_write_bytes", "notes",
-]
+#: Unified experiment header, contract 16.5. Owned by B-7; imported so the two
+#: writers can never drift. Fields that do not apply stay empty.
+E3_FIELDS = UNIFIED_FIELDS
 
 
 def parse_grid(text: str) -> list[tuple[int, int, int]]:
@@ -223,34 +218,6 @@ def load_params_grid(results_root: Path, tier: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def write_metrics(path, rows) -> Path:
-    """Merge rows into ``metrics_e03_<tier>.csv`` keyed by ``(tier, algo, b, r, m)``.
-
-    The key is normalised to strings on purpose: rows read back from the CSV hold
-    ``"128"`` while freshly computed rows hold ``128``, and comparing the two
-    directly would silently keep both copies of the same configuration.
-    """
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    def key(row) -> tuple[str, str, str, str, str]:
-        return (str(row["tier"]).strip().upper(), str(row["algo"]).strip(),
-                str(int(row["b"])), str(int(row["r"])), str(int(row["m"])))
-
-    kept: list[dict] = []
-    if path.is_file():
-        fresh = {key(row) for row in rows}
-        with path.open(encoding="utf-8", newline="") as handle:
-            kept = [row for row in csv.DictReader(handle) if key(row) not in fresh]
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=E3_FIELDS, extrasaction="ignore",
-                                lineterminator="\n")
-        writer.writeheader()
-        for row in kept + rows:
-            writer.writerow({field: row.get(field, "") for field in E3_FIELDS})
-    return path
-
-
 def _fmt(value) -> str:
     return "" if value is None else (f"{value:.4f}" if isinstance(value, float) else str(value))
 
@@ -304,17 +271,24 @@ def main(argv=None) -> int:
 
     context = create_context(config, local=args.local, master=args.master,
                              app_name=f"e03-end-to-end-{tier}")
+    recorder = StageRecorder(context)
+    if not recorder.available():
+        print("  Spark 计量不可用，shuffle 列将留空（契约 16.5：不适用的字段留空）")
     rows: list[dict] = []
     try:
         print()
         print(f"=== LSH + 重排 ===")
         print(f"  {'b':>4} {'r':>3} {'m':>3} {'lsh mAP':>8} {'损失':>8} {'LSH 损失':>9} "
-              f"{'候选率':>8}")
+              f"{'候选率':>8} {'写 MB':>7} {'读 MB':>7}")
         for bands, rows_count, probes in grid:
+            # B-7: Spark's counters are cumulative per application, so each
+            # configuration is costed by snapshotting around it.
+            recorder.start()
             result = measure_lsh(
                 context, config, tier, bands, rows_count, probes, positives, args.topk,
                 features_path=args.features, rerank=args.rerank, chunk=args.chunk,
             )
+            cost = recorder.finish()
             # Ranking overlap against the oracle top-k, recomputed with the real sets.
             overlaps = [
                 len(set(row["topk_ids"]) & oracle_top[int(row["qid"])]) / float(args.topk)
@@ -328,8 +302,16 @@ def main(argv=None) -> int:
             theory_row = theory.get((bands, rows_count), {})
             params = result["params"]
 
+            # Contract 16.5: a field that could not be measured stays blank, so it
+            # must not print as "0.0" -- zero shuffle is a real (and different)
+            # measurement from "the collector could not reach Spark".
+            write_txt = ("-" if cost["shuffle_write_bytes"] is None
+                         else f"{cost['shuffle_write_bytes'] / 1048576:.1f}")
+            read_txt = ("-" if cost["shuffle_read_bytes"] is None
+                        else f"{cost['shuffle_read_bytes'] / 1048576:.1f}")
             print(f"  {bands:>4} {rows_count:>3} {probes:>3} {result['mAP']:>8.4f} "
-                  f"{loss:>8.4f} {lsh_only:>9.4f} {result['cand_rate']:>8.4f}")
+                  f"{loss:>8.4f} {lsh_only:>9.4f} {result['cand_rate']:>8.4f} "
+                  f"{write_txt:>7} {read_txt:>7}")
 
             rows.append({
                 "exp": "e03",
@@ -351,16 +333,23 @@ def main(argv=None) -> int:
                 "pred_recall": _fmt(theory_row.get("pred_recall")),
                 "pred_cand_rate": _fmt(theory_row.get("pred_cand_rate")),
                 "stage_time_s": f"{result['elapsed_s']:.1f}",
+                "shuffle_read_bytes": cost["shuffle_read_bytes"],
+                "shuffle_write_bytes": cost["shuffle_write_bytes"],
                 "notes": (f"oracle_at_k={oracle['mAP_at_k']:.4f}; "
                           f"truncation_loss={truncation_loss:.4f}; "
                           f"lsh_attributable_loss={lsh_only:.4f}; "
                           f"recall_at_100=与暴力 top{args.topk} 的排序重合比例; "
-                          f"e2_cand_recall={measured_row.get('recall', '')}"),
+                          f"e2_cand_recall={measured_row.get('recall', '')}; "
+                          f"cost_source={cost['source']}"),
             })
+            # Write through B-7 so every experiment lands in the same CSV with
+            # the same merge key; the numbers that do not fit 16.5 (numTasks,
+            # executorRunTime) go to results/spark_metrics_e03.json.
+            collect_stage_metrics("e03", rows[-1], cost=cost, results_dir=out_root)
     finally:
         context.stop()
 
-    path = write_metrics(out_root / f"metrics_e03_{tier.lower()}.csv", rows)
+    path = out_root / "metrics_e03.csv"
     print()
     print(f"=== 已写入 {path}（契约 16.5 表头，{len(rows)} 行）===")
     best = max(rows, key=lambda row: float(row["lsh_map"])) if rows else None

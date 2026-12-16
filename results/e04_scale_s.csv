@@ -1,0 +1,7 @@
+exp,source,label,algo,tier,records,partitions,repeats,median_s,min_s,max_s,records_per_s,shuffle_read_bytes,shuffle_write_bytes,bytes_per_record,tasks,notes
+e04,real,S-real,simhash,S,32098,8,3,3.49,3.36,3.79,9197.1,24672010,24672010,768.65,17,"samples=[3.79, 3.49, 3.36]; cost_source=rest"
+e04,synth,synth-32k,simhash,XL,32000,8,3,2.96,2.91,3.23,10810.8,24703952,24703952,772.0,17,"samples=[2.91, 2.96, 3.23]; cost_source=rest"
+e04,synth,synth-64k,simhash,XL,64000,8,3,5.94,5.73,6.45,10774.4,49397078,49397078,771.83,17,"samples=[5.73, 6.45, 5.94]; cost_source=rest"
+e04,synth,synth-96k,simhash,XL,96000,8,3,6.96,6.84,6.98,13793.1,74086768,74086768,771.74,17,"samples=[6.98, 6.84, 6.96]; cost_source=rest"
+e04,synth,synth-128k,simhash,XL,128000,8,3,9.04,8.85,9.05,14159.3,98777473,98777473,771.7,17,"samples=[9.05, 8.85, 9.04]; cost_source=rest"
+e04,synth,synth-160k,simhash,XL,160000,8,3,11.09,11.07,11.38,14427.4,123465561,123465561,771.66,17,"samples=[11.09, 11.38, 11.07]; cost_source=rest"

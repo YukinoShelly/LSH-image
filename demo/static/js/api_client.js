@@ -29,6 +29,20 @@
       isOptionalMetric(pair.hamming_distance) && isOptionalMetric(pair.threshold);
   }
 
+  // C-6: optional cluster list. Absent on the fixture response, so the fixture
+  // contract (demo/fixtures/duplicates.json) stays exactly as frozen.
+  function isOptionalClusterList(clusters) {
+    return clusters === undefined || (Array.isArray(clusters) && clusters.every((cluster) =>
+      cluster && [cluster.cluster_id, cluster.label].every(isNonemptyString) &&
+      Number.isInteger(cluster.size) && cluster.size >= 2 &&
+      Array.isArray(cluster.members) && cluster.members.every(isComparisonImage)));
+  }
+
+  // C-6: optional candidate count -- present only for providers that retrieve.
+  function isOptionalCandidateCount(value) {
+    return value === undefined || (Number.isInteger(value) && value >= 0);
+  }
+
   async function requestJson(url, options, validate = () => true) {
     let response;
     try {
@@ -73,7 +87,7 @@
           typeof example.thumbnail_url === "string" && example.thumbnail_url));
     },
 
-    search({ imageId, file, k }) {
+    search({ imageId, file, k, m }) {
       const body = new FormData();
       if (file) {
         body.append("image", file);
@@ -81,16 +95,22 @@
         body.append("image_id", imageId);
       }
       body.append("k", String(k));
+      // C-6 multi-probe. Only sent when the caller picked one, so pre-C-6 requests
+      // (and the frozen smoke evidence) keep the exact same form fields.
+      if (Number.isInteger(m)) {
+        body.append("m", String(m));
+      }
       return requestJson("/api/search", { method: "POST", body }, (payload) =>
         typeof payload.request_id === "string" && payload.request_id &&
         ["ready", "algorithm_pending"].includes(payload.status) &&
-        typeof payload.source === "string" && payload.source && Array.isArray(payload.results));
+        typeof payload.source === "string" && payload.source && Array.isArray(payload.results) &&
+        isOptionalCandidateCount(payload.candidate_count));
     },
 
     getDuplicates() {
       return requestJson("/api/duplicates", { cache: "no-store" }, (payload) =>
         isNonemptyString(payload.source) && Array.isArray(payload.pairs) &&
-        payload.pairs.every(isDuplicatePair));
+        payload.pairs.every(isDuplicatePair) && isOptionalClusterList(payload.clusters));
     },
 
     getExperiments() {

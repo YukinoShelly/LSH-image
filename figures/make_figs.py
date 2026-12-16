@@ -207,7 +207,332 @@ def fig_s_curve(results: Path, out: Path) -> list[Path]:
     return written
 
 
-BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve)
+def fig_skew(results: Path, out: Path) -> list[Path]:
+    """E8: the bucket-size long tail, and what governing it costs in recall.
+
+    Left panel -- how many buckets of each size, log-log, one line per family.
+    Right panel -- cumulative share of all candidate pairs contributed by buckets
+    of at least that size, which is the shape E8 exists to show: for MinHash 5.8%
+    of the buckets produce 97.6% of the pairs, while SimHash is almost flat.
+
+    Both panels come from ``e08_bucket_tail_*.csv``; the recall panel needs
+    ``e08_skew_*.csv`` and is drawn as a third panel when that file exists.
+    """
+    tails: dict[str, dict[int, tuple[int, float]]] = {}
+    for path in gather("e08_bucket_tail_*.csv", results):
+        for row in read_rows(path):
+            algo = row.get("algo")
+            if not algo:
+                continue
+            size = int(row["size"])
+            tails.setdefault(algo, {})[size] = (int(row["buckets"]), float(row["pair_pct"]))
+    if not tails:
+        print("  跳过 fig_skew：还没有 e08_bucket_tail_*.csv（先跑 experiments.e08_skew）")
+        return []
+
+    cost_rows: list[dict] = []
+    for path in gather("e08_skew_*.csv", results):
+        cost_rows.extend(row for row in read_rows(path) if row.get("mode"))
+
+    figure, axes = plt.subplots(1, 3 if cost_rows else 2, figsize=(14 if cost_rows else 10, 3.8))
+    colors = {"minhash": "#c0392b", "simhash": "#2471a3", "mih": "#1e8449"}
+
+    for algo, sizes in sorted(tails.items()):
+        ordered = sorted(sizes)
+        color = colors.get(algo, "#555555")
+        axes[0].plot(ordered, [sizes[size][0] for size in ordered],
+                     label=algo, color=color, linewidth=1.4)
+        axes[1].plot(ordered, [sizes[size][1] for size in ordered],
+                     label=algo, color=color, linewidth=1.4)
+
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    axes[0].set_xlabel("bucket size (images)")
+    axes[0].set_ylabel("number of buckets (log)")
+    axes[0].set_title("E8 bucket-size long tail", fontsize=9)
+    axes[0].legend(fontsize=7)
+
+    axes[1].set_xscale("log")
+    axes[1].set_xlabel("bucket size at least (images)")
+    axes[1].set_ylabel("cumulative % of candidate pairs")
+    axes[1].set_title("Pairs contributed by the large buckets", fontsize=9)
+    for cap in (200, 500, 1000):
+        axes[1].axvline(cap, color="#aaaaaa", linestyle=":", linewidth=0.8)
+        axes[1].text(cap, 4, f"M={cap}", fontsize=6, rotation=90, color="#888888")
+    axes[1].legend(fontsize=7, loc="lower left")
+
+    if cost_rows:
+        for algo in sorted({row["algo"] for row in cost_rows}):
+            subset = [row for row in cost_rows if row["algo"] == algo]
+            baseline = next((float(row["edges"]) for row in subset if row["mode"] == "none"), None)
+            color = colors.get(algo, "#555555")
+            for mode, marker in (("truncate", "o"), ("split", "^")):
+                points = [row for row in subset
+                          if row["mode"] == mode and row["recall_vs_none"] != ""]
+                if not points:
+                    continue
+                points.sort(key=lambda row: int(row["candidates"]))
+                axes[2].plot([int(row["candidates"]) for row in points],
+                             [float(row["recall_vs_none"]) for row in points],
+                             marker=marker, color=color,
+                             label=f"{algo} {mode}", linewidth=1.0, markersize=5)
+            if baseline:
+                axes[2].axhline(1.0, color=color, linestyle="--", linewidth=0.7, alpha=0.5)
+        axes[2].set_xscale("log")
+        axes[2].set_xlabel("candidate pairs kept (log)")
+        axes[2].set_ylabel("recall vs mode=none")
+        axes[2].set_title("Cost of governing (E8)", fontsize=9)
+        axes[2].legend(fontsize=6, loc="lower right")
+        axes[2].set_ylim(0, 1.05)
+
+    target = out / "fig_e8_skew.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_e11(results: Path, out: Path) -> list[Path]:
+    """E11: cluster purity against tau, and rounds against graph diameter.
+
+    The right panel is the claim B-6 rests on: handbook 8.8's loop runs until
+    nothing changes, and after k rounds a vertex holds the minimum within k hops,
+    so the number of rounds tracks the diameter.  If those two lines diverge the
+    label propagation is either stopping early or doing extra work.
+    """
+    rows: list[dict] = []
+    for path in gather("e11_cc_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("threshold"))
+    if not rows:
+        print("  跳过 fig_e11：还没有 e11_cc_*.csv（先跑 experiments.e11_cc）")
+        return []
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    for algo in sorted({row["algo"] for row in rows}):
+        subset = sorted((row for row in rows if row["algo"] == algo),
+                        key=lambda row: float(row["threshold"]))
+        thresholds = [float(row["threshold"]) for row in subset]
+        axes[0].plot(thresholds, [float(row["purity_multi"]) for row in subset],
+                     marker="o", label=f"{algo} (size>=2 clusters)")
+        axes[0].plot(thresholds, [float(row["purity_all"]) for row in subset],
+                     marker="s", linestyle="--", alpha=0.6,
+                     label=f"{algo} (all clusters)")
+
+        diameters = [float(row["diameter"]) for row in subset]
+        rounds = [float(row["iterations"]) for row in subset]
+        axes[1].plot(diameters, rounds, marker="o", linestyle="",
+                     label=algo)
+        if diameters:
+            span = [0, max(diameters) + 1]
+            axes[1].plot(span, [value + 1 for value in span], linestyle=":",
+                         color="#aaaaaa", linewidth=1.0)
+            axes[1].plot(span, span, linestyle="-", color="#dddddd", linewidth=1.0)
+
+    axes[0].set_xlabel("similarity threshold tau (hamming family: score = 1 - d/64)")
+    axes[0].set_ylabel("cluster purity")
+    axes[0].set_title("E11 purity vs tau (chaining at low tau)", fontsize=9)
+    axes[0].set_ylim(0, 1.05)
+    axes[0].legend(fontsize=6)
+
+    axes[1].set_xlabel("graph diameter")
+    axes[1].set_ylabel("rounds to converge")
+    axes[1].set_title("Rounds track the diameter (+1 to notice)", fontsize=9)
+    axes[1].legend(fontsize=7)
+
+    target = out / "fig_e11_cc.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_e05(results: Path, out: Path) -> list[Path]:
+    """E5: speedup and parallel efficiency against the partition count.
+
+    The x axis is the partition count, which is what makes the flat part of the
+    curve interpretable: below ``workers x cores-per-worker`` partitions there are
+    not enough tasks to fill the second worker, so efficiency collapses even
+    though the partition count is the only thing that changed.
+    """
+    rows: list[dict] = []
+    for path in gather("e05_parallelism_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("partitions"))
+    if not rows:
+        print("  跳过 fig_e05：还没有 e05_parallelism_*.csv（先跑 experiments.e05_parallelism）")
+        return []
+
+    workers_seen = sorted({int(row["workers"]) for row in rows})
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    for workers in workers_seen:
+        subset = sorted((row for row in rows if int(row["workers"]) == workers),
+                        key=lambda row: int(row["partitions"]))
+        partitions = [int(row["partitions"]) for row in subset]
+        axes[0].plot(partitions, [float(row["speedup"]) for row in subset],
+                     marker="o", label=f"{workers} worker(s)")
+        axes[1].plot(partitions, [float(row["efficiency"]) for row in subset],
+                     marker="o", label=f"{workers} worker(s)")
+
+    axes[0].axhline(1.0, color="#bbbbbb", linestyle=":", linewidth=1.0)
+    axes[0].set_xscale("log", base=2)
+    axes[0].set_xlabel("partitions")
+    axes[0].set_ylabel("speedup  T_1 / T_p")
+    axes[0].set_title("E5 speedup vs partitions", fontsize=9)
+    axes[0].legend(fontsize=7)
+
+    axes[1].axhline(1.0, color="#bbbbbb", linestyle=":", linewidth=1.0)
+    axes[1].set_xscale("log", base=2)
+    axes[1].set_xlabel("partitions")
+    axes[1].set_ylabel("efficiency  T_1 / (p * T_p)")
+    axes[1].set_title("E5 parallel efficiency", fontsize=9)
+    axes[1].set_ylim(0, 1.1)
+    axes[1].legend(fontsize=7)
+
+    target = out / "fig_e05_parallelism.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_e04(results: Path, out: Path) -> list[Path]:
+    """E4: runtime and shuffle bytes against scale, on log-log axes.
+
+    Both panels carry a reference line through the smallest point with slope 1,
+    because the question E4 asks is not "does cost grow" but "does it grow
+    *linearly*".  A curve above the line means superlinear cost, below means
+    fixed overhead is being amortised.  The real S point and the synthetic points
+    are drawn with different markers: they are not the same data, and the whole
+    reason the real point is kept is to show whether they agree.
+    """
+    rows: list[dict] = []
+    for path in gather("e04_scale_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("records"))
+    if not rows:
+        print("  跳过 fig_e04：还没有 e04_scale_*.csv（先跑 experiments.e04_scale）")
+        return []
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    for source, marker in (("real", "o"), ("synth", "^")):
+        subset = sorted((row for row in rows if row["source"] == source),
+                        key=lambda row: int(row["records"]))
+        if not subset:
+            continue
+        records = [int(row["records"]) for row in subset]
+        axes[0].plot(records, [float(row["median_s"]) for row in subset],
+                     marker=marker, label=f"{source} (runtime)")
+        axes[1].plot(records, [float(row["shuffle_write_bytes"]) / 1048576 for row in subset],
+                     marker=marker, label=f"{source} (shuffle write)")
+
+    base = min(rows, key=lambda row: int(row["records"]))
+    base_records = int(base["records"])
+    span = [base_records, max(int(row["records"]) for row in rows) * 1.15]
+    slope_seconds = float(base["median_s"]) / base_records
+    axes[0].plot(span, [value * slope_seconds for value in span],
+                 linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
+    base_bytes = float(base["shuffle_write_bytes"]) / 1048576
+    axes[1].plot(span, [value * base_bytes / base_records for value in span],
+                 linestyle=":", color="#999999", linewidth=1.0, label="linear reference")
+
+    axes[0].set_xlabel("records (log)")
+    axes[0].set_ylabel("index build, median seconds (log)")
+    axes[0].set_title("E4 runtime vs scale", fontsize=9)
+    axes[0].legend(fontsize=6)
+
+    axes[1].set_xlabel("records (log)")
+    axes[1].set_ylabel("shuffle write, MB (log)")
+    axes[1].set_title("E4 shuffle bytes vs scale", fontsize=9)
+    axes[1].legend(fontsize=6)
+
+    target = out / "fig_e04_scale.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+def fig_e10(results: Path, out: Path) -> list[Path]:
+    """E10: rerank cost of the two modes against the library size.
+
+    The left panel is the cost itself (median seconds per mode, log x because the
+    ladder is 32k..160k); the right panel is the ratio ``broadcast / join`` with the
+    y=1 line drawn in -- where the curve crosses 1 is the crossover the handbook
+    asks E10 for.  Real and synthetic points are drawn with different markers so a
+    reader can see whether the synthetic ladder is representative.
+    """
+    rows: list[dict] = []
+    for path in gather("e10_rerank_*.csv", results):
+        rows.extend(row for row in read_rows(path) if row.get("rerank"))
+    if not rows:
+        print("  跳过 fig_e10：还没有 e10_rerank_*.csv（先跑 experiments.e10_rerank_mode）")
+        return []
+
+    pairs: dict[tuple, dict] = {}
+    for row in rows:
+        # Grouped by (source, partitions): the @P32 point shares its record count
+        # with synth-160k and is only distinguishable by its partition count.
+        key = (row["source"], int(row.get("partitions") or 0))
+        pairs.setdefault(key, {})[row["rerank"]] = row
+    points = []
+    for (source, partitions), modes in pairs.items():
+        if "broadcast" not in modes or "join" not in modes:
+            continue
+        points.append({
+            "source": source,
+            "partitions": partitions,
+            "label": modes["broadcast"]["label"],
+            "records": int(modes["broadcast"]["records"]),
+            "broadcast": float(modes["broadcast"]["median_s"]),
+            "join": float(modes["join"]["median_s"]),
+        })
+    if not points:
+        print("  跳过 fig_e10：csv 里没有成对的 broadcast / join 行")
+        return []
+    points.sort(key=lambda item: item["records"])
+
+    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    base_partitions = min(point["partitions"] for point in points)
+    groups = [("real", base_partitions, "o", "real"),
+              ("synth", base_partitions, "s", f"synth P={base_partitions}")]
+    for source, partitions in sorted({(p["source"], p["partitions"]) for p in points}):
+        if partitions == base_partitions:
+            continue
+        groups.append((source, partitions, "^", f"{source} P={partitions}"))
+    for source, partitions, marker, name in groups:
+        subset = [p for p in points if p["source"] == source and p["partitions"] == partitions]
+        if not subset:
+            continue
+        axes[0].plot([p["records"] for p in subset], [p["broadcast"] for p in subset],
+                     marker=marker, label=f"{name} · broadcast")
+        axes[0].plot([p["records"] for p in subset], [p["join"] for p in subset],
+                     marker=marker, linestyle="--", label=f"{name} · join")
+        ratios = [p["broadcast"] / p["join"] if p["join"] else None for p in subset]
+        axes[1].plot([p["records"] for p in subset], ratios, marker=marker, label=name)
+
+    axes[0].set_xscale("log")
+    axes[0].set_yscale("log")
+    axes[0].set_xlabel("library records (log)")
+    axes[0].set_ylabel("rerank stage, median seconds (log)")
+    axes[0].set_title("E10 rerank cost: broadcast vs join", fontsize=9)
+    axes[0].legend(fontsize=6)
+
+    axes[1].axhline(1.0, linestyle="-", color="#888888", linewidth=1.0)
+    axes[1].set_xscale("log")
+    axes[1].set_xlabel("library records (log)")
+    axes[1].set_ylabel("broadcast / join  (<1 means join is faster)")
+    axes[1].set_title("E10 crossover: broadcast loses at P=32", fontsize=9)
+    axes[1].legend(fontsize=6)
+
+    target = out / "fig_e10_rerank.png"
+    figure.tight_layout()
+    figure.savefig(target, dpi=150)
+    plt.close(figure)
+    return [target]
+
+
+BUILDERS = (fig_e1, fig_e1b, fig_white, fig_s_curve, fig_skew, fig_e11, fig_e05,
+            fig_e04, fig_e10)
 
 
 def main(argv=None) -> int:

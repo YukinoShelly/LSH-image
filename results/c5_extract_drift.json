@@ -1,0 +1,7 @@
+{
+  "images": 30,
+  "bitwise_identical": 0,
+  "max_abs_component_diff": 4.76837158203125e-07,
+  "min_cosine_to_cached": 0.9999998807907104,
+  "mean_cosine_to_cached": 0.9999999920527141
+}

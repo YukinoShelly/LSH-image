@@ -1,0 +1,31 @@
+{
+  "algo": "simhash",
+  "artifacts": [
+    "index.npz",
+    "buckets.sqlite",
+    "meta.json"
+  ],
+  "bands": 128,
+  "bucket_pairs": 4108544,
+  "buckets": 131072,
+  "contract": "C-5",
+  "digest": "68143983",
+  "dim": 256,
+  "images": 32098,
+  "max_bucket": 162,
+  "mean_bucket": 31.35,
+  "model": "dinov2",
+  "rows": 10,
+  "schema": 1,
+  "seed": 913909073725024845,
+  "signature_bits": 1280,
+  "sources": {
+    "features": "/home/male/data/features/white_dinov2_s.parquet",
+    "thumbnails_map": "/home/male/data/thumbnails_map.json",
+    "whiten": "/home/male/results/whiten_params.npz"
+  },
+  "thumbnails": 32098,
+  "thumbnails_root": "/home/male/data",
+  "tier": "S",
+  "version": "simhash-b128-r10-dinov2-s-n32098-68143983"
+}

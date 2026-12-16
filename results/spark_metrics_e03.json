@@ -1,0 +1,263 @@
+[
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "0"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 115.3,
+   "shuffle_read_bytes": 52986999,
+   "shuffle_write_bytes": 44249083,
+   "num_tasks": 607,
+   "executor_run_ms": 521028,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "1"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 101.7,
+   "shuffle_read_bytes": 67506837,
+   "shuffle_write_bytes": 58810055,
+   "num_tasks": 607,
+   "executor_run_ms": 512997,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "10",
+   "2"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 86.2,
+   "shuffle_read_bytes": 81671463,
+   "shuffle_write_bytes": 72998219,
+   "num_tasks": 607,
+   "executor_run_ms": 411394,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "64",
+   "8",
+   "0"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 64.5,
+   "shuffle_read_bytes": 51579700,
+   "shuffle_write_bytes": 42873234,
+   "num_tasks": 607,
+   "executor_run_ms": 299584,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "64",
+   "8",
+   "1"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 70.3,
+   "shuffle_read_bytes": 77878354,
+   "shuffle_write_bytes": 69212252,
+   "num_tasks": 607,
+   "executor_run_ms": 344698,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "64",
+   "8",
+   "2"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 74.9,
+   "shuffle_read_bytes": 103311169,
+   "shuffle_write_bytes": 94662269,
+   "num_tasks": 607,
+   "executor_run_ms": 379365,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "8",
+   "0"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 83.8,
+   "shuffle_read_bytes": 87407532,
+   "shuffle_write_bytes": 78742672,
+   "num_tasks": 607,
+   "executor_run_ms": 406712,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "8",
+   "1"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 95.6,
+   "shuffle_read_bytes": 137332696,
+   "shuffle_write_bytes": 128691734,
+   "num_tasks": 607,
+   "executor_run_ms": 494978,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ },
+ {
+  "key": [
+   "e03",
+   "S",
+   "simhash",
+   "dinov2",
+   "128",
+   "8",
+   "2"
+  ],
+  "exp": "e03",
+  "source": "rest",
+  "app_id": "app-20261214134131-0029",
+  "app_wide": false,
+  "cost": {
+   "stage_time_s": 105.9,
+   "shuffle_read_bytes": 184106673,
+   "shuffle_write_bytes": 175470761,
+   "num_tasks": 607,
+   "executor_run_ms": 577921,
+   "num_complete_tasks": 607,
+   "num_failed_tasks": 0,
+   "stages": 62,
+   "skipped_stages": 37,
+   "memory_spilled_bytes": 0,
+   "disk_spilled_bytes": 0
+  },
+  "notes": []
+ }
+]

@@ -1,0 +1,14 @@
+{
+  "algo": "mih",
+  "tier": "S",
+  "threshold": 0.875,
+  "hamming_threshold": 8,
+  "edges": 1454,
+  "vertices": 1338,
+  "clusters": 430,
+  "multi_clusters": 430,
+  "largest": 102,
+  "iterations": 13,
+  "converged": true,
+  "purity_multi": 0.3400597907324365
+}
