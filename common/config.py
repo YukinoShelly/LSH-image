@@ -55,12 +55,9 @@ def expand_path(value: str | Path) -> Path:
 
     Resolution order — defaults first, so that a default may itself contain
     ``~`` or a variable, then ``$VAR`` / ``${VAR}``, then ``~``.  Nested
-    defaults (``${A:-${B}}``) are not supported.  With ``LSH_DATA_ROOT`` unset
-    and ``HOME=/home/male``::
-
-        expand_path("~/data")                   -> /home/male/data
-        expand_path("${LSH_DATA_ROOT:-~/data}") -> /home/male/data
-        expand_path("$HOME/data")               -> /home/male/data
+    defaults (``${A:-${B}}``) are not supported. With ``LSH_DATA_ROOT`` unset,
+    ``~/data``, ``$HOME/data`` and ``${LSH_DATA_ROOT:-~/data}`` resolve to the
+    same directory on Linux.
     """
     text = _DEFAULT_PATTERN.sub(_replace_default, str(value))
     text = os.path.expandvars(text)

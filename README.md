@@ -1,8 +1,10 @@
-# LSH-image
+# LSH-image · 基于 Spark RDD 的图像相似检索
 
-基于局部敏感哈希（LSH）的图像检索与近重复检测。给定一张查询图，系统提取 DINOv2 特征，用 SimHash 筛选候选图，再按余弦相似度排序。近重复检测结合 pHash、深度特征和局部图块的位置关系，识别裁剪、压缩或重新拍摄的副本。
+给定一张查询图，系统从图库中找出最相似的 Top-k 张图片。DINOv2 提取图像特征，局部敏感哈希（LSH）筛选候选图，最后按余弦相似度排序。扩展任务使用 pHash、深度特征和局部几何校验识别近重复图片。
 
 离线实验使用 PySpark RDD，在线检索使用 Flask 和只读索引。仓库附带一组固定样例，无需下载数据集或模型即可试用页面和接口。
+
+[运行样例](#本地运行) · [真实图库](#从原始图像复现) · [分布式设计](docs/reports/分布式设计.md) · [实验总报告](docs/reports/README.md) · [实验复现](docs/实验复现与验证.md) · [答辩材料](#答辩材料)
 
 ## 本地运行
 
@@ -42,7 +44,7 @@ python -m demo.export_gallery --tier S --out data/full/index \
 ./demo/start_local.sh
 ```
 
-打开[图库检索](http://127.0.0.1:5056/)，切换多探针和签名筛选，比较候选数与 Recall@100。启动脚本同时读取 [实验记录](http://127.0.0.1:5056/?view=experiments)。[近重复图对](http://127.0.0.1:5056/?view=duplicates)需要另行[导出 Copydays 结果](docs/项目现状与待实现功能.md#优化复验)。
+打开[图库检索](http://127.0.0.1:5056/)，切换多探针和签名筛选，比较候选数与 Recall@100。启动脚本同时读取 [实验记录](http://127.0.0.1:5056/?view=experiments)。[近重复图对](http://127.0.0.1:5056/?view=duplicates)需要另行[导出 Copydays 结果](docs/实验复现与验证.md#优化复验)。
 
 `LSH_DEMO_INDEX` 和 `PORT` 可覆盖默认索引目录和端口。服务使用与特征提取阶段相同的模型和权重，查询时无需启动 Spark。已有分带桶表的用户可直接[导入索引](demo/contract/provider_integration.md#真实图库检索)。
 
@@ -62,7 +64,7 @@ M 档共 57,098 张图，使用相同的 500 张 Holidays 查询图。下表列�
 
 在 Copydays 的 229 张官方强变换图上，[局部几何校验](results/e07_geometry.csv)将正确匹配从 58 对提高到 126 对，误匹配从 10 对降到 1 对。裁剪和 JPEG 组使用本地生成的对照图，结果与官方强变换组分开统计。
 
-[实验总报告](docs/报告-总报告.md)收录 E1–E13 的结果和限制。各项命令见[实验复现与验证](docs/项目现状与待实现功能.md)。
+[实验总报告](docs/reports/README.md)汇总 E1–E14 的结果与限制。[实验索引](experiments/README.md)按任务列出脚本和原始记录。[E14](results/e14_baselines_s.csv) 比较单机与 Spark 的查询耗时，两边计时范围不同。比较 Worker 数量对建索引速度的影响，请看同一 Spark 作业的 [E5](results/e05_parallelism_s.csv)。
 
 ## 接口与测试
 
@@ -82,11 +84,17 @@ python -m unittest discover -s tests -v
 
 | 目录 | 内容 |
 | --- | --- |
+| [common](common/) 和 [conf](conf/) | 配置加载、Spark 会话、算法与集群参数 |
 | [data_prep](data_prep/) 和 [features](features/) | 图片打包、特征提取、白化与感知哈希 |
 | [lsh](lsh/) 和 [pipeline](pipeline/) | SimHash、MinHash、MIH、分布式索引与查询 |
 | [eval](eval/) 和 [experiments](experiments/) | 精确基线、评测指标和实验脚本 |
 | [demo](demo/) | Flask 服务、网页、样例和索引导出 |
-| [results](results/) 和 [figures](figures/) | 实验数据、图表和绘图脚本 |
+| [results](results/) 和 [figures](figures/) | CSV、JSON、报告插图和[完整图表生成方法](docs/实验复现与验证.md#图表) |
 | [tests](tests/) | 单元测试、HTTP 与浏览器检查 |
+| [docs](docs/) | 开发与复现指南、[实验报告](docs/reports/README.md)、[答辩材料](docs/defense/) |
 
 [开发手册](docs/LSH图像检索-开发手册v3.0.md) · [算法设计](docs/algorithm-design.md) · [路径约定](docs/路径约定.md) · [浏览器演示](docs/browser-demo.md)
+
+## 答辩材料
+
+下载仓库后，用浏览器打开 [16 页答辩演示](docs/defense/LSH图像检索-答辩演示.html) 或 [技术路线图](docs/defense/LSH图像检索-技术路线图.html)。两份 HTML 均可离线打开。配套材料包括[逐页讲稿](docs/defense/LSH图像检索-答辩讲稿.md)和[答辩大纲与实验设计](docs/defense/答辩大纲与实验设计.md)。

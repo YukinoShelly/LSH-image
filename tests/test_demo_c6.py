@@ -58,6 +58,7 @@ class HttpFixture(ExportedFixture):
             self.out_dir, probes=probes,
             extractor=extractor or ConstantExtractor(self.matrix[0]),
         )
+        self.addCleanup(catalog.lsh_index.close)
         if with_results:
             catalog.results = ResultsDirectory(
                 self.results_dir, tier="S",
@@ -377,6 +378,11 @@ class ResultViewsHttpTest(HttpFixture):
     def setUp(self):
         self.app = self.build_app(with_results=True)
 
+    def fixture_app(self, results_dir=None):
+        app = build_app("fixture", self.out_dir, results_dir=results_dir)
+        self.addCleanup(app.extensions["image_catalog"].lsh_index.close)
+        return app
+
     def get_json(self, path):
         with self.app.test_client().get(path) as response:
             self.addCleanup(response.close)
@@ -436,14 +442,14 @@ class ResultViewsHttpTest(HttpFixture):
         self.assertIn("--index-dir", str(caught.exception))
 
     def test_index_dir_alone_still_serves_the_fixture_provider(self):
-        app = build_app("fixture", self.out_dir)
+        app = self.fixture_app()
         self.assertIsInstance(app.extensions["search_provider"], FixtureSearchProvider)
         self.assertIsNone(app.extensions["image_catalog"].results)
 
     def test_results_dir_turns_the_read_views_on(self):
         write_cluster_artifacts(self.root / "results", self.ids)
         write_experiment_csvs(self.root / "results")
-        app = build_app("fixture", self.out_dir, 0, self.root / "results")
+        app = self.fixture_app(self.root / "results")
         self.assertIsInstance(app.extensions["search_provider"], FixtureSearchProvider)
         catalog = app.extensions["image_catalog"]
         self.assertEqual(catalog.results.root, self.root / "results")
@@ -454,7 +460,7 @@ class ResultViewsHttpTest(HttpFixture):
         """``--index-dir`` + ``--results-dir`` with the fixture provider (no model load)."""
         write_cluster_artifacts(self.root / "results", self.ids)
         write_experiment_csvs(self.root / "results")
-        app = build_app("fixture", self.out_dir, 0, self.root / "results")
+        app = self.fixture_app(self.root / "results")
         catalog = app.extensions["image_catalog"]
         self.assertEqual(catalog.results.root, self.root / "results")
         with app.test_client().get("/media/lsh/%d.jpg" % self.ids[0]) as response:
@@ -473,13 +479,14 @@ class ResultViewsHttpTest(HttpFixture):
             results=ResultsDirectory(self.root / "results", tier="S",
                                      thumbnail_url=self.index.thumbnail_url),
         )
+        self.addCleanup(catalog.lsh_index.close)
         self.assertIsInstance(provider, LSHSearchProvider)
         self.assertEqual(catalog.duplicates_response()["source"], "e11")
 
     def test_cluster_thumbnails_are_served_by_the_catalog(self):
         write_cluster_artifacts(self.root / "results", self.ids)
         write_experiment_csvs(self.root / "results")
-        app = build_app("fixture", self.out_dir, 0, self.root / "results")
+        app = self.fixture_app(self.root / "results")
         payload = app.extensions["image_catalog"].duplicates_response()
         url = payload["clusters"][0]["members"][0]["thumbnail_url"]
         with app.test_client().get(url) as response:

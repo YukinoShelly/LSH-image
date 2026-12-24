@@ -13,10 +13,8 @@ Contract (C-3 + 16.2):
   reason :func:`encode_images` is shared with the online query path;
 * multi-scale (6.3) and the query-side 4-orientation option are supported.
 
-Two environment facts this module works around, both documented in
-``docs/项目现状与待实现功能.md``: ``torch.hub`` cannot download the DINOv2 repo on
-this network (a local clone is used instead), and Hugging Face is only reachable
-through the mirror for the CLIP weights.
+DINOv2 uses a local checkout specified by DINOV2_REPO (see README.md).
+For CLIP, HF_ENDPOINT can override the default Hugging Face mirror.
 """
 
 from __future__ import annotations
@@ -353,9 +351,7 @@ def extract_spark(
     conf.set("spark.executorEnv.PYTHONHASHSEED", "0")
     context = SparkContext(conf=conf)
     context.setLogLevel("ERROR")
-    # Executors have no repository on sys.path; ship the package so that
-    # build_model() can be called inside the partition (handbook note in
-    # docs/项目现状与待实现功能.md).
+    # Ship the package so executors can import build_model() inside each partition.
     context.addPyFile(str(_ship_package_zip()))
 
     # The model object is not picklable; executors rebuild it from the name.

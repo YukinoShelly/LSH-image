@@ -29,7 +29,7 @@ python -m demo.app --provider lsh --index-dir data/web-s --port 5055 --results-d
 `candidate_count` 统计排除自身后的去重候选数。用 `--measure-recall` 启动服务时，每次查询还会计算精确余弦前 100 名作为对照。测量查询耗时时应关闭此选项。参见[多探针检索手测](../../docs/browser-demo.md#多探针检索手测)。
 
 - `--results-dir results` 读取[实验表](../../results/)，有可用记录时 `/api/experiments` 返回 `source=csv`。
-- `--duplicates-dir data/copydays/demo` 读取 E7 的 `pairs.json` 和缩略图。若存在 `geometry/pairs.json`，还可在页面切换到几何校验。见[导出步骤](../../docs/项目现状与待实现功能.md#优化复验)。
+- `--duplicates-dir data/copydays/demo` 读取 E7 的 `pairs.json` 和缩略图。若存在 `geometry/pairs.json`，还可在页面切换到几何校验。见[导出步骤](../../docs/实验复现与验证.md#优化复验)。
 
 ## 使用独立桶表和外部缩略图
 

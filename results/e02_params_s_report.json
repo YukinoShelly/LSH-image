@@ -1,6 +1,6 @@
 {
   "tier": "S",
-  "ground_truth": "/home/male/results/gt_topk_s.npz",
+  "ground_truth": "~/results/gt_topk_s.npz",
   "distribution": {
     "pos_samples": 991,
     "pos_mean": 0.7531780543785043,

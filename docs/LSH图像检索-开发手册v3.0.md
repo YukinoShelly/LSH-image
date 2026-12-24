@@ -142,43 +142,11 @@ DINOv2 是默认模型。复现 CLIP 对照时还需安装 `open_clip_torch`。`
 
 ## 10. 实验索引
 
-各实验从仓库根目录以 `python -m experiments.<模块名>` 运行。具体参数可用 `--help` 查看。
-
-| 实验 | 模块 | 数据与结果 |
-| --- | --- | --- |
-| E1 特征选型与消融 | `e01_feature` | [模型选型](../results/e01_feature_selection.csv)、[S/M 消融](../results/metrics_e01.csv) |
-| E2 参数扫描 | `e02_simhash_params`、`e02_measured`、`e02_probe_grid` | [理论网格](../results/params_grid_s.csv)、[Spark 实测](../results/e02_measured_s.csv)、多探针 [S](../results/e02_probe_grid_s.csv) 和 [M](../results/e02_probe_grid_m.csv) |
-| E3 端到端检索 | `e03_end_to_end`、`e03_binary_filter`、`e03_angular`、`e03_angular_spark` | [分带](../results/metrics_e03.csv)、[二次筛选](../results/e03_binary_filter.csv)、[签名扫描](../results/e03_angular.csv)、[Spark 对照](../results/e03_angular_spark.csv) |
-| E4 规模 | `e04_scale` | [真实 S 档和合成子集](../results/e04_scale_s.csv) |
-| E5 并行度 | `e05_parallelism` | [分区数与 Worker 数](../results/e05_parallelism_s.csv) |
-| E6 相似度比较 | `e06_minhash_vs_simhash` | [广义 Jaccard 与余弦](../results/e06_comparison_s.csv) |
-| E7 近重复 | `e07_neardup`、`e07_geometry` | [阈值扫描](../results/e07_pr_copydays.csv)、[最佳 F1](../results/e07_summary_copydays.csv)、[几何校验](../results/e07_geometry.csv) |
-| E8 桶倾斜 | `e08_skew` | [桶大小](../results/e08_bucket_tail_s.csv)、[配对成本和召回](../results/e08_skew_s.csv) |
-| E9 稳定性 | `e09_stability` | [五组随机种子](../results/e09_stability_s.csv) |
-| E10 重排 | `e10_rerank_mode` | [广播与连接](../results/e10_rerank_s.csv) |
-| E11 连通分量 | `e11_cc` | [阈值、簇纯度与迭代轮数](../results/e11_cc_s.csv) |
-| E12 建桶 | `e12_mapreduce` | [Spark 与 Hadoop](../results/e12_mapreduce_s.csv) |
-| E13 MLlib | `e13_mllib` | [MINI 上的距离和召回](../results/e13_mllib_mini.csv) |
+[E1–E14 实验索引](../experiments/README.md)按检索、分布式性能、对照实验和近重复检测列出入口脚本与原始数据。[总报告](reports/README.md#实验索引)汇总每组实验的结论和适用范围。
 
 ## 11. 复现 S 档检索
 
-先按[数据准备说明](../data_prep/download.md)将 Holidays 和 Caltech-256 打包到 `data/full`，并按 [README](../README.md) 设置 `DINOV2_REPO` 和 `TORCH_HOME`。以下命令使用 Bash。
-
-```bash
-export LSH_DATA_ROOT="$PWD/data/full"
-export LSH_FEATURES_DIR="$LSH_DATA_ROOT/features"
-export LSH_RESULTS_ROOT="$LSH_DATA_ROOT/results/s"
-mkdir -p "$LSH_FEATURES_DIR" "$LSH_RESULTS_ROOT"
-
-python -m features.extract --model dinov2 --tier S \
-  --parquet "$LSH_DATA_ROOT/parquet/holidays" "$LSH_DATA_ROOT/parquet/caltech256" \
-  --out "$LSH_FEATURES_DIR" --batch-size 24
-python -m features.whiten --tier S --local
-python -m eval.brute_force --tier S --features "$LSH_FEATURES_DIR/white_dinov2_s.parquet" \
-  --ground-truth "$LSH_DATA_ROOT/gt_S.parquet" --out "$LSH_RESULTS_ROOT"
-python -m experiments.e02_simhash_params --tier S \
-  --gt "$LSH_RESULTS_ROOT/gt_topk_s.npz" --out "$LSH_RESULTS_ROOT"
-```
+按 [README 的图库复现步骤](../README.md#从原始图像复现)设置环境变量、提取特征并白化。再按[特征与暴力基线](实验复现与验证.md#特征与暴力基线)生成精确近邻。完整的参数扫描和 Standalone 命令见 [Spark 分带检索](实验复现与验证.md#spark-分带检索)。
 
 若已部署 Standalone，可以将白化命令中的 `--local` 改为 `--spark`。下面用本地 Spark 比较三组探针配置。E3 的 `--workers` 只记录运行环境，资源分配由 Spark 配置决定。
 
@@ -191,11 +159,9 @@ python -m experiments.e03_end_to_end --tier S --local --workers 1 \
 
 ## 12. 在线验证
 
-在第 11 节的环境中导出图库。目标目录必须尚未创建。`--measure-recall` 会额外计算暴力检索结果，测量查询延迟时应关闭。
+使用第 11 节导出的图库索引启动服务。`--measure-recall` 会额外计算暴力检索结果，测量查询延迟时应关闭。
 
 ```bash
-python -m demo.export_gallery --tier S --out "$LSH_DATA_ROOT/index" \
-  --example-ids 10000000 10000179
 python -m demo.app --provider lsh --index-dir "$LSH_DATA_ROOT/index" \
   --results-dir results --measure-recall
 ```

@@ -671,6 +671,7 @@ class HttpTest(ExportedFixture):
         provider, catalog = build_lsh_provider(
             self.out_dir, probes=0, extractor=ConstantExtractor(self.matrix[0]),
         )
+        self.addCleanup(catalog.lsh_index.close)
         self.assertIsInstance(catalog, LshImageCatalog)
         self.app = create_app(provider=provider, catalog=catalog)
         self.app.config["TESTING"] = True

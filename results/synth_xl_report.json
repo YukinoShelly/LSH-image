@@ -2,7 +2,7 @@
  "task": "B-8",
  "tier": "xl",
  "source_tier": "S",
- "source_features": "/home/male/data/features/white_dinov2_s.parquet",
+ "source_features": "~/data/features/white_dinov2_s.parquet",
  "sigma_range": [
   0.3,
   0.5

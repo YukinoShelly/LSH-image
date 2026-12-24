@@ -9,9 +9,9 @@
   ],
   "mean_cosine_before": 0.018109,
   "mean_cosine_after": 0.001609,
-  "params": "/home/male/results/whiten_params.npz",
+  "params": "~/results/whiten_params.npz",
   "white_features": {
-    "output": "/home/male/data/features/white_dinov2_s.parquet",
+    "output": "~/data/features/white_dinov2_s.parquet",
     "rows": 32098,
     "bytes": 31102735
   },

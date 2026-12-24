@@ -4,7 +4,7 @@
     "pairs": 4108544,
     "files": 8,
     "bytes": 62254536,
-    "path": "/home/male/results/e12_input",
+    "path": "~/results/e12_input",
     "hdfs": "/e12/input"
   },
   "spark": {

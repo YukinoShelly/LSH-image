@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>基于 Spark RDD 的分布式 LSH 图像检索 · 技术路线图</title>
+<style>
+ *{box-sizing:border-box}
+ body{margin:0;background:#fff;font:14px "Microsoft YaHei","PingFang SC",sans-serif;color:#213849}
+ main{min-height:100svh;display:grid;align-content:center;justify-items:center}
+ figure{margin:0;width:min(100%,calc((100svh - 48px)*1.78723));min-width:min(100%,820px)}
+ #paper{display:block;width:100%;height:auto}
+ footer{width:100%;display:flex;gap:10px;padding:0 2.7% 10px;justify-content:flex-end}
+ button{display:flex;gap:7px;align-items:center;background:white;border:1px solid #cbd6de;border-radius:7px;padding:7px 13px;font:inherit;font-size:13px;color:#344e62;cursor:pointer}
+ button svg{width:16px;height:16px}
+ button:hover,button:focus-visible{background:#edf6ff;border-color:#6898bd;color:#205781}
+ button:disabled{opacity:.6}
+ @media (max-width:820px) and (orientation:portrait){
+   figure{width:100%} .viewport{overflow-x:auto} #paper{width:1110px} footer{justify-content:center;padding:15px 0}
+ }
+ @media (orientation:landscape) and (max-height:600px){figure{min-width:0;width:min(100%,calc((100svh - 42px)*1.78723))}footer{padding:0 0 4px}}
+ @media print{@page{size:landscape;margin:5mm}footer{display:none}main{min-height:0}figure{width:100%;min-width:0}.viewport{overflow:visible}#paper{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<figure>
+<div class="viewport">
+<svg id="paper" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 940" width="1680" height="940" role="img" aria-labelledby="name description">
+<title id="name">基于 Spark RDD 的分布式 LSH 图像检索</title>
+<desc id="description">图库和查询图共用特征提取和哈希编码。图库按桶键重分区后缓存。查询图生成多探针键，与缓存的索引按桶连接，去重后分区打分，再合并局部排名。示例中甲桶命中 A 和 D，乙桶命中 A 和 B，最终返回 A 和 D。</desc>
+<style>
+ text{font-family:"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#1c3444;font-size:19px;text-anchor:middle}
+ .heading{font-size:39px;font-weight:700;letter-spacing:.2px}
+ .start{text-anchor:start}.end{text-anchor:end}
+ .h{font-size:25px;font-weight:700}
+ .label{font-weight:650;font-size:21px}
+ .sub{font-size:18px;fill:#445d6c}
+ .small{font-size:16.5px;fill:#486170}
+ .operator{font-family:Consolas,"Liberation Mono",monospace;font-size:19px;font-weight:600}
+ .teal{fill:#116e61}.blue{fill:#235f97}.gold{fill:#99530d}.grape{fill:#674c92}
+ .bit{font:600 21px Consolas,monospace;letter-spacing:4px}
+ .letter{font:bold 24px Georgia,serif;fill:white}
+ .mark{font-size:21px;font-weight:700;fill:white}
+ .ink{fill:none;stroke-linecap:round;stroke-linejoin:round}
+ .build,.lookup,.shared,.return,.reuse{fill:none;stroke-width:7;stroke-linejoin:round}
+ .build{stroke:#75acd7;marker-end:url(#ab)}
+ .lookup{stroke:#e4a345;marker-end:url(#ao)}
+ .shared{stroke:#61ab98;marker-end:url(#at)}
+ .return{stroke:#a08ac6;marker-end:url(#ap)}
+ .reuse{stroke:#518ebe;stroke-width:5;stroke-dasharray:11 7;marker-end:url(#ad)}
+ .key{font-size:18px;font-weight:600}
+</style>
+<defs>
+ <marker id="ab" markerUnits="userSpaceOnUse" orient="auto" markerWidth="18" markerHeight="22" refX="12" refY="11"><path fill="#75acd7" d="M0 0 18 11 0 22Z"/></marker>
+ <marker id="ao" markerUnits="userSpaceOnUse" orient="auto" markerWidth="18" markerHeight="22" refX="12" refY="11"><path fill="#e4a345" d="M0 0 18 11 0 22Z"/></marker>
+ <marker id="at" markerUnits="userSpaceOnUse" orient="auto" markerWidth="14" markerHeight="18" refX="9" refY="9"><path fill="#61ab98" d="M0 0 14 9 0 18Z"/></marker>
+ <marker id="ap" markerUnits="userSpaceOnUse" orient="auto" markerWidth="18" markerHeight="22" refX="12" refY="11"><path fill="#a08ac6" d="M0 0 18 11 0 22Z"/></marker>
+ <marker id="ad" markerUnits="userSpaceOnUse" orient="auto" markerWidth="16" markerHeight="20" refX="11" refY="10"><path fill="#518ebe" d="M0 0 16 10 0 20Z"/></marker>
+ <!-- 同一座山峰的三张矢量插图，用于说明查询图与匹配图的关系。 -->
+ <g id="fir"><path fill="#155757" d="M0-34 -7-20 -4-20 -10-10 -6-10 -13 0H13L6-10H10L4-20H7Z"/><path fill="#113d47" d="M0-34V3H2V0H13L6-10H10L4-20H7Z"/></g>
+ <clipPath id="window"><rect width="156" height="104" rx="5"/></clipPath>
+ <g id="ridge">
+   <path fill="#6395b1" d="M-40 83 8 49 20 54 46 27 57 41 80 13 103 42 113 35 165 70 200 84Z"/>
+   <path fill="#356886" d="m14 74 32-47-4 25 20 4 18-43 3 25 16 18 14-21 5 22 42 18Z"/>
+   <path fill="#faffff" d="m30 44 16-17 14 18-13-9-6 6 1-5ZM54 44 80 13 103 42 88 34 85 39 78 28 67 42 68 36ZM102 49 113 35 127 45 115 42 111 45 110 42Z"/>
+ </g>
+ <g id="land">
+   <rect width="156" height="104" fill="#bde2ec"/>
+   <circle cx="122" cy="23" r="12" fill="#ffcf70"/>
+   <path fill="#fafffe" d="M12 21a6 6 0 0 1 8-5 9 9 0 0 1 17 1 6 6 0 0 1 8 4Z"/>
+   <use href="#ridge"/>
+   <path fill="#368e87" d="M0 49Q25 50 70 71L136 56 156 48V104H0Z"/>
+   <path fill="#85cecf" d="M0 68H156V104H0Z"/>
+   <path stroke="#d9ffff" stroke-width="1.8" d="M54 73h50m-36 6h52m-99 5h52m22 5h40"/>
+   <path fill="#297063" d="M0 65 39 77 57 90 99 104H0Z M156 51 108 77 156 80Z"/>
+   <path fill="#164d54" d="M0 82 75 104H0Z M156 82 98 104H156Z"/>
+   <use href="#fir" transform="translate(17 88) scale(1.24)"/><use href="#fir" transform="translate(36 92) scale(.96)"/>
+   <use href="#fir" transform="translate(144 89) scale(1.15)"/><use href="#fir" transform="translate(127 93) scale(.65)"/>
+ </g>
+ <g id="frame"><rect x="-5" y="-5" width="166" height="114" rx="9" stroke="#9eb4bf" stroke-width="2" fill="white"/></g>
+ <g id="query"><use href="#frame"/><g clip-path="url(#window)"><use href="#land"/></g></g>
+ <g id="photoA"><use href="#frame"/><g clip-path="url(#window)"><use href="#land" transform="translate(-4 -5) scale(1.22)"/><use href="#fir" transform="translate(8 104) scale(1.75)"/></g></g>
+ <g id="photoD"><use href="#frame"/><g clip-path="url(#window)"><use href="#land" transform="translate(-44 -5) scale(1.30)"/><path fill="#ffb549" opacity=".15" d="M0 0H156V104H0Z"/><use href="#fir" transform="translate(151 94) scale(1.8)"/></g></g>
+ <g id="chipA"><circle r="16" fill="#217a92"/><text y="7" class="mark">A</text></g>
+ <g id="chipB"><circle r="16" fill="#926139"/><text y="7" class="mark">B</text></g>
+ <g id="chipD"><circle r="16" fill="#635399"/><text y="7" class="mark">D</text></g>
+ <g id="bucket">
+   <path d="M-32-19 -25 20C-22 34 22 34 25 20L32-19" stroke="currentColor" stroke-width="2.6" fill="white"/>
+   <path d="M-29-9Q0 2 29-9L24 20Q0 36-24 20Z" fill="currentColor" opacity=".24"/>
+   <ellipse cy="-19" rx="32" ry="10" fill="white" stroke="currentColor" stroke-width="2.6"/>
+   <ellipse cy="-18" rx="26" ry="6" fill="currentColor" opacity=".45"/>
+ </g>
+ <g id="disk">
+   <path d="M-46 0V20C-46 42 46 42 46 20V0" fill="#95c7ee" stroke="#2f6f9e" stroke-width="3"/>
+   <ellipse rx="46" ry="15" fill="#d6efff" stroke="#2f6f9e" stroke-width="3"/>
+   <path d="M-35 13v9" stroke="#e2f6ff" stroke-width="5" stroke-linecap="round"/>
+   <circle cx="28" cy="21" r="3" fill="#275d84"/>
+ </g>
+ <g id="server">
+   <rect x="-34" y="-21" width="68" height="42" rx="6" fill="#e7dff4" stroke="#735a9e" stroke-width="2.5"/>
+   <path d="M-34 0H34M-24-10H-5M-24 10H-5" stroke="#735a9e" stroke-width="3" stroke-linecap="round"/>
+   <circle cx="22" cy="-10" r="3.4" fill="#735a9e"/><circle cx="22" cy="10" r="3.4" fill="#735a9e"/>
+ </g>
+</defs>
+<rect width="1680" height="940" fill="white"/>
+<text class="heading start" x="48" y="66">基于 Spark RDD 的分布式 LSH 图像检索</text>
+<g transform="translate(945 53)">
+ <path class="build" d="M0 0H50"/><text x="63" y="7" class="start sub">图库建索引</text>
+ <path class="lookup" d="M184 0H234"/><text x="247" y="7" class="start sub">查询探测</text>
+ <path class="reuse" d="M347 0H397"/><text x="410" y="7" class="start sub">复用索引</text>
+ <path class="return" d="M513 0H563"/><text x="576" y="7" class="start sub">精排与归并</text>
+</g>
+<path stroke="#d3dee5" stroke-width="2" d="M48 94H1632"/>
+<!-- 双路输入 -->
+<g transform="translate(44 177) scale(.92)">
+ <use href="#photoD" transform="translate(26 -18) rotate(8 78 52)"/>
+ <use href="#query" transform="translate(10 -9) rotate(2 78 52)"/>
+ <use href="#photoA" transform="translate(2 6) rotate(-5 78 52)"/>
+</g>
+<text x="126" y="323" class="label blue">图库图像</text>
+<text x="126" y="351" class="sub">S 档 32,098 张</text>
+<use href="#query" transform="translate(50 429) scale(.95)"/>
+<g transform="translate(191 523)">
+ <circle r="21" fill="#fff4da" stroke="#c77c1b" stroke-width="5"/>
+ <path d="M15 15 31 31" stroke="#c77c1b" stroke-width="8" stroke-linecap="round"/>
+ <text class="label gold" y="7">Q</text>
+</g>
+<text x="126" y="576" class="label gold">查询图 Q</text>
+<!-- a : 并行输入复用同一组特征及哈希参数 -->
+<rect x="267" y="128" width="475" height="472" rx="23" fill="#eff9f5" stroke="#85beae" stroke-dasharray="10 7" stroke-width="2.6"/>
+<circle cx="305" cy="165" r="18" fill="#25836f"/><text class="letter" x="305" y="172">a</text>
+<text class="h start teal" x="336" y="174">特征提取与分带编码</text>
+<text class="sub start" x="296" y="211">图库与查询图共用白化参数及随机超平面</text>
+<path class="build" d="M225 237H246Q268 237 268 259V289Q268 311 290 311H309"/>
+<path class="lookup" d="M215 477H245Q268 477 268 454V406Q268 382 292 382H309"/>
+<!-- 用分层的图像块表现特征提取 -->
+<g transform="translate(316 283)" stroke="#2b8c7c" stroke-width="2.1" stroke-linejoin="round">
+ <path d="M29 18 87 0V99L29 117Z" fill="#93d7c2"/>
+ <path d="M15 25 73 7V106L15 124Z" fill="#bde8d9"/>
+ <path d="M0 32 58 14V113L0 131Z" fill="#e8faf4"/>
+ <path d="M0 57 58 39M0 82 58 64M0 107 58 89M14.5 27.5V126.5M29 23V122M43.5 18.5V117.5" fill="none" stroke-width="1.6"/>
+ <path d="M0 57 14.5 52.5V77.5L0 82ZM29 48 43.5 43.5V68.5L29 73ZM14.5 102.5 29 98V122L14.5 126.5ZM43.5 68.5 58 64V89L43.5 93.5Z" fill="#48ab93"/>
+</g>
+<path class="shared" d="M411 347H447"/>
+<!-- 过原点的随机超平面及投影方向 -->
+<g transform="translate(505 347)">
+ <circle r="57" fill="#d6ede9" stroke="#84bdae" stroke-width="2"/>
+ <path d="M-22-52.6A57 57 0 0 1 22 52.6Z" fill="#aedfcb"/>
+ <path d="M-28-67 28 67" stroke="#338770" stroke-width="3.3" stroke-dasharray="7 5"/>
+ <path d="M-48 0H48M0-48V48" stroke="#7fa69f" stroke-width="1.5"/>
+ <path d="M0 0 35-31M0 0 43-8" class="ink" stroke="#167e70" stroke-width="3"/>
+ <path fill="#167e70" d="M38-35 33-22 25-30ZM48-9 37-2 35-13Z"/>
+ <path d="M0 0-38 22" stroke="#bb7826" stroke-width="3"/><path fill="#bb7826" d="M-43 25-36 14-30 23Z"/>
+ <circle r="4" fill="#304955"/>
+</g>
+<path class="shared" d="M567 347H599"/>
+<g transform="translate(607 283)">
+ <rect width="100" height="36" rx="6" fill="#c2e6d9"/><text class="bit teal" x="52" y="25">1010…</text>
+ <rect y="42" width="100" height="36" rx="6" fill="#d6efea"/><text class="bit teal" x="52" y="67">0110…</text>
+ <path d="M40 90H62" stroke="#307966" stroke-width="4.5" stroke-dasharray="4 5"/>
+ <rect y="101" width="100" height="36" rx="6" fill="#c2e6d9"/><text class="bit teal" x="52" y="126">1001…</text>
+</g>
+<text x="357" y="461" class="label teal">DINOv2</text>
+<text x="357" y="491" class="sub">白化与归一化</text>
+<text x="357" y="517" class="sub">256 维向量</text>
+<text x="505" y="461" class="label teal">SimHash</text>
+<text x="505" y="491" class="sub">随机投影</text>
+<text x="505" y="517" class="sub">1,280 位签名</text>
+<text x="657" y="461" class="label teal">LSH 分带</text>
+<text x="657" y="491" class="sub">128 个带</text>
+<text x="657" y="517" class="sub">每带 10 位</text>
+<path d="M307 541H703" stroke="#c0dfd5" stroke-width="2"/>
+<text class="teal label" x="505" y="576">桶键 = (带编号，带内位串)</text>
+<!-- b : 桶键将不同输入分区的记录送至对应的索引分区 -->
+<rect x="804" y="128" width="828" height="253" rx="23" fill="#eaf4fc"/>
+<circle cx="843" cy="165" r="18" fill="#3a7cba"/><text class="letter" x="843" y="172">b</text>
+<text x="875" y="174" class="h start blue">分布式索引构建</text>
+<text class="sub end" x="1602" y="171">每张图生成 128 条记录，共 4,108,544 条</text>
+<path class="build" d="M717 319H748Q771 319 771 296V281Q771 259 794 259H836"/>
+<g class="ink" stroke-width="4.5">
+ <path stroke="#60a4c3" d="M1001 215C1060 215 1094 225 1165 225"/>
+ <path stroke="#60a4c3" d="M1001 290C1060 290 1080 243 1165 243"/>
+ <path stroke="#eaf4fc" stroke-width="11" d="M1001 247C1080 247 1080 296 1165 296"/>
+ <path stroke="#8e88c7" d="M1001 247C1080 247 1080 296 1165 296M1001 322C1070 322 1087 315 1165 315"/>
+</g>
+<path fill="#60a4c3" d="M1159 218 1172 225 1159 232ZM1159 236 1172 243 1159 250Z"/>
+<path fill="#8e88c7" d="M1159 289 1172 296 1159 303ZM1159 308 1172 315 1159 322Z"/>
+<g fill="#fff" stroke="#b4d2e5" stroke-width="1.8">
+ <rect x="845" y="199" width="160" height="64" rx="10"/>
+ <rect x="845" y="274" width="160" height="64" rx="10"/>
+</g>
+<path d="M911 205V257M911 280V332" stroke="#d3e3ef" stroke-width="2"/>
+<text class="key blue" x="878" y="237">分区 1</text><text class="key blue" x="878" y="312">分区 2</text>
+<text class="key" x="959" y="222">(甲, A)</text><text class="key grape" x="959" y="253">(乙, A)</text>
+<text class="key" x="959" y="297">(甲, D)</text><text class="key grape" x="959" y="328">(乙, B)</text>
+<text x="1088" y="207" class="key blue">Shuffle</text>
+<use href="#bucket" transform="translate(1213 231) scale(.94)" color="#3685a3"/>
+<use href="#bucket" transform="translate(1213 306) scale(.94)" color="#766dad"/>
+<text class="key blue" x="1213" y="243">甲</text>
+<text class="key grape" x="1213" y="318">乙</text>
+<use href="#chipA" x="1276" y="231"/><use href="#chipD" x="1318" y="231"/>
+<use href="#chipA" x="1276" y="306"/><use href="#chipB" x="1318" y="306"/>
+<g stroke="#75acd7" stroke-width="5" fill="none">
+ <path d="M1350 231H1368Q1387 231 1387 250V287Q1387 306 1368 306H1350"/>
+</g>
+<path class="build" d="M1387 268H1440"/>
+<g transform="translate(1507 257)">
+ <use href="#disk" y="23"/><use href="#disk"/><use href="#disk" y="-23"/>
+</g>
+<text class="operator blue" x="925" y="366">mapPartitions</text>
+<text class="operator blue" x="1091" y="366">partitionBy</text>
+<text class="label blue" x="1256" y="366">按桶键分区</text>
+<text class="label blue" x="1507" y="352">缓存索引 RDD</text>
+<!-- c : 查询探针和已缓存的索引在 join 处汇合 -->
+<rect x="804" y="411" width="828" height="189" rx="23" fill="#fff4dc"/>
+<circle cx="843" cy="448" r="18" fill="#c57c23"/><text class="letter" x="843" y="455">c</text>
+<text x="875" y="457" class="h start gold">多探针查询</text>
+<text x="1046" y="455" class="sub start">m = 1，每带额外探测一个桶</text>
+<path class="lookup" d="M717 375H748Q771 375 771 398V502Q771 525 794 525H840"/>
+<text class="key gold" x="888" y="511">原桶</text>
+<text class="key gold" x="888" y="556">邻桶</text>
+<rect x="932" y="483" width="196" height="38" rx="7" fill="#fffcf4" stroke="#e6c286" stroke-width="1.6"/>
+<rect x="932" y="528" width="196" height="38" rx="7" fill="#fffcf4" stroke="#e6c286" stroke-width="1.6"/>
+<rect x="1013" y="486" width="17" height="32" rx="3" fill="#fbdc95"/>
+<rect x="1013" y="531" width="17" height="32" rx="3" fill="#f6be59"/>
+<text class="bit" style="letter-spacing:0" x="953.5 970.5 987.5 1004.5 1021.5 1038.5 1055.5 1072.5 1089.5 1106.5" y="510">1010011010</text>
+<text class="bit" style="letter-spacing:0" x="953.5 970.5 987.5 1004.5 1021.5 1038.5 1055.5 1072.5 1089.5 1106.5" y="555">1010111010</text>
+<path class="lookup" d="M1150 525H1413"/>
+<text x="1279" y="506" class="label gold">256 个查询键</text>
+<text x="1279" y="563" class="sub">沿用索引的分区器</text>
+<path d="M1507 364V473" class="reuse"/>
+<text x="1484" y="402" class="key end blue">跨批次复用</text>
+<g transform="translate(1507 515)">
+ <circle r="31" cx="-19" fill="#c3e0f5" stroke="#4d8ebd" stroke-width="3"/>
+ <circle r="31" cx="19" fill="#ffe1a2" stroke="#d79531" stroke-width="3"/>
+ <path d="M0-24.5A31 31 0 0 0 0 24.5A31 31 0 0 0 0-24.5Z" fill="#8e7856"/>
+</g>
+<text x="1507" y="577" class="label gold">按桶连接 join</text>
+<!-- d : 结果沿下方回程读取，先去重，再在分区内排序 -->
+<rect x="443" y="643" width="1189" height="225" rx="23" fill="#f4f1fa" stroke="#b8a8d5" stroke-width="2.5" stroke-dasharray="10 7"/>
+<circle cx="483" cy="680" r="18" fill="#8063a9"/><text class="letter" x="483" y="687">d</text>
+<text x="515" y="689" class="h start grape">候选去重与分布式精排</text>
+<path class="lookup" d="M1507 590V669"/>
+<g transform="translate(1507 712)">
+ <rect x="-92" y="-27" width="184" height="102" rx="12" fill="white" stroke="#dfd7ef" stroke-width="2"/>
+ <text class="key blue" x="-53" y="6">甲桶</text>
+ <text class="key grape" x="-53" y="55">乙桶</text>
+ <use href="#chipA" x="8"/><use href="#chipD" x="56"/>
+ <use href="#chipA" x="8" y="49"/><use href="#chipB" x="56" y="49"/>
+ <rect x="-13" y="-22" width="42" height="93" rx="20" fill="none" stroke="#3792a2" stroke-width="2.3" stroke-dasharray="5 4"/>
+</g>
+<text class="label grape" x="1507" y="817">4 次命中</text>
+<text class="sub" x="1507" y="847">图 A 命中两个桶</text>
+<path class="return" d="M1400 737H1272"/>
+<text class="operator grape" x="1338" y="717">distinct</text>
+<text class="small" x="1338" y="770">排除自身后去重</text>
+<g transform="translate(1185 737)">
+ <use href="#chipA" x="-50"/><use href="#chipB"/><use href="#chipD" x="50"/>
+</g>
+<text class="label grape" x="1185" y="817">3 张候选图</text>
+<text class="sub" x="1185" y="847">每张图仅打分一次</text>
+<path class="return" d="M1103 737H1083Q1066 737 1066 720V717Q1066 704 1051 704H1034"/>
+<path class="return" d="M1103 737H1083Q1066 737 1066 754V757Q1066 770 1051 770H1034"/>
+<!-- 各分区计算余弦相似度，条长只表示示意顺序 -->
+<g transform="translate(848 705)">
+ <use href="#server"/>
+ <use href="#server" y="65"/>
+ <text x="62" y="-4" class="key teal">A</text><text x="62" y="21" class="key gold">B</text>
+ <text x="62" y="72" class="key grape">D</text>
+ <rect x="81" y="-17" width="89" height="13" rx="3" fill="#428fa6"/>
+ <rect x="81" y="8" width="38" height="13" rx="3" fill="#bc8b57"/>
+ <rect x="81" y="59" width="72" height="13" rx="3" fill="#9383ba"/>
+</g>
+<text class="label grape" x="915" y="817">分区内余弦打分</text>
+<text class="sub" x="915" y="847">保留局部 Top-K</text>
+<path d="M803 705H781Q765 705 765 721V755Q765 770 781 770H803" stroke="#a08ac6" fill="none" stroke-width="5"/>
+<path class="return" d="M765 737H611"/>
+<text x="679" y="721" class="operator grape">reduceByKey</text>
+<g transform="translate(519 754)">
+ <rect x="-29" y="-49" width="106" height="84" rx="13" fill="white" stroke="#d3c7e7" stroke-width="2"/>
+ <text class="key grape" x="-2" y="-21">1</text><text class="key grape" x="-2" y="19">2</text>
+ <use href="#chipA" x="41" y="-27"/><use href="#chipD" x="41" y="13"/>
+</g>
+<text class="label grape" x="614" y="817">按查询 ID 归并</text>
+<text class="sub" x="614" y="847">合并各分区的有序结果</text>
+<path class="return" d="M479 746H417"/>
+<text x="221" y="661" class="h grape">全局 Top-K 检索结果</text>
+<use href="#photoA" transform="translate(55 691) scale(.96)"/>
+<use href="#photoD" transform="translate(237 691) scale(.96)"/>
+<text class="label" x="130" y="832">第 1 名　A</text>
+<text class="label" x="312" y="832">第 2 名　D</text>
+<path d="M48 889H1632" stroke="#d3dee5" stroke-width="2"/>
+<text x="48" y="922" class="sub start"><tspan font-weight="700" fill="#203c50">图 1　</tspan>以 S 档、128 带 × 10 位、每带 1 个额外探针为例。图中仅展示部分桶与分区，图片、位串及 Top-2 排名均为示意。</text>
+</svg>
+</div>
+<footer>
+<button id="svg" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3V15M7 10l5 5 5-5M4 15v5h16v-5"/></svg>保存 SVG</button>
+<button id="png" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="9" r="1.7"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>保存高清 PNG</button>
+</footer>
+</figure>
+</main>
+<script>
+ const paper=document.querySelector('#paper');
+ function figureBlob(){
+   return new Blob([new XMLSerializer().serializeToString(paper)],{type:'image/svg+xml;charset=utf-8'});
+ }
+ function save(blob,ext){
+   const link=document.createElement('a');
+   link.href=URL.createObjectURL(blob);
+   link.download='LSH图像检索-技术路线图.'+ext;
+   link.click();
+   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+ }
+ document.querySelector('#svg').onclick=()=>save(figureBlob(),'svg');
+ document.querySelector('#png').onclick=async function(){
+   this.disabled=true;
+   const url=URL.createObjectURL(figureBlob());
+   try{
+     const img=new Image();
+     img.src=url;
+     await img.decode();
+     const canvas=document.createElement('canvas');
+     canvas.width=paper.viewBox.baseVal.width*2;
+     canvas.height=paper.viewBox.baseVal.height*2;
+     canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+     const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+     if(!png)throw new Error('PNG');
+     save(png,'png');
+   }catch(err){
+     window.alert('无法生成 PNG，请使用“保存 SVG”下载矢量图。');
+   }finally{
+     URL.revokeObjectURL(url);
+     this.disabled=false;
+   }
+ };
+</script>
+</body>
+</html>
